@@ -27,16 +27,27 @@
     <div class="card-head"><h2>Последние поступления</h2><a class="chip" href="/finance">Отчёт</a></div>
     <div class="list">
     {% for item in items %}
-        <article class="income-row">
-            <div class="income-row-main"><b>{{ item.title }}</b><span>{{ item.received_at|msk_datetime('%d.%m.%Y') }}{% if item.source %} · {{ item.source }}{% endif %}{% if item.note %} · {{ item.note }}{% endif %}</span></div>
-            <strong>+{{ item.amount|fmt_decimal }} ₽</strong>
-            <details class="inline-editor"><summary class="icon-btn" title="Редактировать"><svg class="icon"><use href="#i-edit"></use></svg></summary>
-                <form method="post" action="/income/{{ item.id }}/update" class="form compact-form income-edit-form">
-                    <input name="title" value="{{ item.title }}" required><input name="amount" value="{{ item.amount|fmt_decimal }}" required inputmode="decimal"><input name="income_date" type="date" value="{{ item.received_at|msk_datetime('%Y-%m-%d') }}" required><input name="source" value="{{ item.source or '' }}"><input name="note" value="{{ item.note or '' }}"><button class="btn" type="submit">Сохранить</button>
-                </form>
-                <form method="post" action="/income/{{ item.id }}/delete" onsubmit="return confirm('Удалить доход?')"><button class="btn danger full" type="submit">Удалить</button></form>
-            </details>
-        </article>
+        <details class="income-row">
+            <summary title="Редактировать">
+                <span class="income-row-main">
+                    <b>{{ item.title }}</b>
+                    <span>{{ item.received_at|msk_datetime('%d.%m.%Y') }}{% if item.source %} · {{ item.source }}{% endif %}{% if item.note %} · {{ item.note }}{% endif %}</span>
+                </span>
+                <strong>+{{ item.amount|fmt_decimal }} ₽</strong>
+                <span class="icon-btn" aria-hidden="true"><svg class="icon"><use href="#i-edit"></use></svg></span>
+            </summary>
+            <form method="post" action="/income/{{ item.id }}/update" class="income-form income-edit-form">
+                <input name="title" aria-label="Название дохода" value="{{ item.title }}" required>
+                <input name="amount" aria-label="Сумма" value="{{ item.amount|fmt_decimal }}" required inputmode="decimal">
+                <input name="income_date" aria-label="Дата поступления" type="date" value="{{ item.received_at|msk_datetime('%Y-%m-%d') }}" required>
+                <input name="source" aria-label="Источник" value="{{ item.source or '' }}">
+                <input name="note" aria-label="Заметка" value="{{ item.note or '' }}">
+                <button class="btn" type="submit">Сохранить</button>
+            </form>
+            <form method="post" action="/income/{{ item.id }}/delete" class="income-delete-form" onsubmit="return confirm('Удалить доход?')">
+                <button class="btn danger" type="submit">Удалить</button>
+            </form>
+        </details>
     {% else %}<div class="empty small">Доходов пока нет</div>{% endfor %}
     </div>
 </section>
