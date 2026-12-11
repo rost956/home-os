@@ -75,6 +75,7 @@ class Settings:
     allowed_hosts: tuple[str, ...]
     registration_enabled: bool
     home_ai_enabled: bool
+    ai_admin_user_id: int
     enforce_same_origin: bool
     secure_cookies: bool
     background_jobs_enabled: bool
@@ -150,6 +151,7 @@ def load_settings() -> Settings:
         allowed_hosts=_allowed_hosts(app_env),
         registration_enabled=env_bool("REGISTRATION_ENABLED", app_env != "production"),
         home_ai_enabled=env_bool("HOME_AI_ENABLED", False),
+        ai_admin_user_id=env_int("HOME_AI_ADMIN_USER_ID", 0, 0, 2**63 - 1),
         enforce_same_origin=env_bool("ENFORCE_SAME_ORIGIN", app_env == "production"),
         secure_cookies=env_bool("SECURE_COOKIES", app_env == "production"),
         background_jobs_enabled=env_bool("BACKGROUND_JOBS_ENABLED", app_env not in {"test", "testing"}),

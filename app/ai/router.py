@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import AIAction, User
+from app.services.ai_module import require_ai_module
 from app.services.expenses import (
     ExpenseCommandError,
     require_writable_expense_category,
@@ -19,7 +20,6 @@ from app.services.expenses import (
     writable_expense_lists,
 )
 from app.services.menu import menu_conflicts
-from app.web import templates
 
 from .action_schemas import ApplyMenuActionPayload
 from .actions import (
@@ -75,7 +75,7 @@ from .recipes import RecipeQuestionRequest, RecipeQuestionResponse, answer_recip
 from .schemas import AIHealthResponse
 from .types import AIActionStatus, AIActionType, AIDomain
 
-router = APIRouter(tags=["home-ai"])
+router = APIRouter(tags=["home-ai"], dependencies=[Depends(require_ai_module)])
 logger = logging.getLogger("home_ai")
 
 PERMISSION_OPTIONS = (
@@ -145,7 +145,7 @@ def _render_ai_settings(
                 menu_action_conflicts[action.public_id] = menu_conflicts(db, user, menu_payload)
             except (ValidationError, ValueError):
                 continue
-    return templates.TemplateResponse(
+    return request.app.state.render(
         request,
         "ai_settings.html",
         {

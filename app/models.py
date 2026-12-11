@@ -334,6 +334,14 @@ class VehicleTripFuelEntry(Base):
     planned_stop: Mapped[VehicleTripPlannedStop | None] = relationship(back_populates="fuel_links")
 
 
+class AIModuleState(Base):
+    __tablename__ = "ai_module_state"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_ai_single_state"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
 class AIUserSettings(Base):
     __tablename__ = "ai_user_settings"
 

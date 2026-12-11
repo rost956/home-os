@@ -5,6 +5,24 @@
     <div><h1>Настройки</h1><div class="subline">Персональные настройки аккаунта</div></div>
 </div>
 
+{% if can_manage_ai or home_ai_enabled %}
+<section class="card profile-ai">
+    <div>
+        <h2>Помощник</h2>
+        {% if can_manage_ai %}
+        <p class="subline">Модуль {{ 'включён' if home_ai_enabled else 'выключен' }} для всего дома. Личные разрешения сохраняются.</p>
+        {% endif %}
+        {% if home_ai_enabled %}<a href="/ai/settings">Мои разрешения</a>{% endif %}
+    </div>
+    {% if can_manage_ai %}
+    <form method="post" action="/settings/ai-module">
+        <button class="btn {{ 'secondary' if home_ai_enabled else '' }}" type="submit" name="enabled"
+                value="{{ '0' if home_ai_enabled else '1' }}">{{ 'Выключить' if home_ai_enabled else 'Включить' }} для всех</button>
+    </form>
+    {% endif %}
+</section>
+{% endif %}
+
 <form method="post" action="/settings" class="form settings-form">
     <section class="card content-card">
         <h2>Интерфейс</h2>

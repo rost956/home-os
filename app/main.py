@@ -44,13 +44,14 @@ from sqlalchemy import and_, asc, desc, func, or_, select, update
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, contains_eager, selectinload
+from sqlalchemy.orm import Session, contains_eager, object_session, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .auth import get_current_user, get_current_user_optional, hash_password, verify_password
 from .config import settings
 from .database import Base, SessionLocal, engine, get_db
 from .models import (
+    AIModuleState,
     ChatNote,
     ChatThread,
     ChatThreadMessage,
@@ -102,6 +103,7 @@ from .models import (
     WishlistShare,
 )
 from .routers.system import router as system_router
+from .services.ai_module import can_manage_ai, module_enabled
 from .services.backups import create_backup_zip, sqlite_database_path
 from .services.exports import build_expenses_csv, build_expenses_xlsx
 from .services.file_sharing import (
@@ -1160,19 +1162,24 @@ async def protect_unsafe_requests(request: Request, call_next):
     return response
 
 
-def render(request: Request, template: str, context: dict):
+def render(request: Request, template: str, context: dict, *, status_code: int = 200):
     context.setdefault("user", None)
     context.setdefault("registration_enabled", settings.registration_enabled)
-    context.setdefault("home_ai_enabled", settings.home_ai_enabled)
+    user = context["user"]
+    db = object_session(user) if user and settings.home_ai_enabled else None
+    context.setdefault("home_ai_enabled", db is not None and module_enabled(db))
+    context.setdefault("can_manage_ai", bool(user and can_manage_ai(user)))
     push_keys = ensure_vapid_keys()
     context.setdefault("push_feature_enabled", settings.push_enabled)
     context.setdefault("push_available", bool(push_keys.get("available") and webpush is not None))
     context.setdefault("push_unavailable_reason", push_keys.get("reason") or "Web Push library unavailable")
-    user = context["user"]
     raw_palette = load_palette(user.ui_palette_json) if user else {}
     context.setdefault("ui_palette", raw_palette)
     context.setdefault("ui_gradient", load_gradient(user.ui_palette_json) if user else {})
-    return templates.TemplateResponse(request, template, context)
+    return templates.TemplateResponse(request, template, context, status_code=status_code)
+
+
+app.state.render = render
 
 
 def same_origin(origin: str, host: str) -> bool:
@@ -2746,6 +2753,21 @@ def update_theme(
     db.add(user)
     db.commit()
     return JSONResponse({"theme": clean_theme})
+
+
+@app.post("/settings/ai-module")
+def switch_ai_module(
+    enabled: str = Form(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not can_manage_ai(user):
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
+    if enabled not in {"0", "1"}:
+        raise HTTPException(status_code=400, detail="Некорректное состояние модуля")
+    db.merge(AIModuleState(id=1, enabled=enabled == "1"))
+    db.commit()
+    return redirect_notice("/settings", "Помощник включён" if enabled == "1" else "Помощник выключен")
 
 
 @app.get("/settings")
@@ -8567,8 +8589,6 @@ def import_data_json(
 
 app.include_router(system_router)
 if settings.home_ai_enabled:
-    # Keep Home AI code and its database schema intact, but do not expose it or
-    # initialize its runtime integration while the feature is frozen.
     from .ai.router import router as ai_router
 
     app.include_router(ai_router)
