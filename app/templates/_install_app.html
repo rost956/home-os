@@ -1,0 +1,39 @@
+<section class="card content-card hidden" id="installApp">
+    <h2>Home OS на устройстве</h2>
+    <p class="subline" id="installHint">В меню браузера выберите «Установить приложение» или «Добавить на главный экран».</p>
+    <button class="btn secondary hidden" id="installButton" type="button">Установить Home OS</button>
+</section>
+<script>
+(() => {
+    if (!('serviceWorker' in navigator) || navigator.standalone || matchMedia('(display-mode: standalone)').matches) return;
+    const section = document.getElementById('installApp');
+    const button = document.getElementById('installButton');
+    const hint = document.getElementById('installHint');
+    if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+        hint.textContent = 'В Safari нажмите «Поделиться», затем «На экран Домой».';
+    }
+    const manualHint = hint.textContent;
+    section.classList.remove('hidden');
+    let installPrompt;
+    window.addEventListener('beforeinstallprompt', event => {
+        event.preventDefault();
+        installPrompt = event;
+        hint.textContent = 'Открывайте Home OS с главного экрана в отдельном окне.';
+        button.classList.remove('hidden');
+    });
+    button.addEventListener('click', async () => {
+        const prompt = installPrompt;
+        if (!prompt) return;
+        installPrompt = null;
+        button.classList.add('hidden');
+        hint.textContent = manualHint;
+        try {
+            await prompt.prompt();
+            if ((await prompt.userChoice).outcome === 'accepted') section.classList.add('hidden');
+        } catch {
+            // The browser can revoke the prompt. Keep the manual instructions visible.
+        }
+    });
+    window.addEventListener('appinstalled', () => section.classList.add('hidden'));
+})();
+</script>
