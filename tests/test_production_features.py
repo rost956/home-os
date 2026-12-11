@@ -264,6 +264,15 @@ def test_invalid_recipe_update_keeps_existing_image(client, db, make_user, login
         image.unlink(missing_ok=True)
 
 
+def test_account_data_is_never_cached_on_a_shared_device(client, make_user, login):
+    login(make_user("shared-device").username)
+    for path in ("/today", "/api/notifications/unread", "/export/data.json", "/expenses/export.csv"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+    assert "no-store" not in client.get("/static/style.css").headers.get("cache-control", "")
+
+
 def test_service_worker_does_not_force_activation(client):
     response = client.get("/service-worker.js")
 

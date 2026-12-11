@@ -120,7 +120,9 @@ def test_revoking_recipe_collection_hides_details_media_and_personal_endpoints(
     share_id = share.id
     try:
         login(reader.username)
-        assert client.get(f"/media/recipes/{filename}").status_code == 200
+        photo = client.get(f"/media/recipes/{filename}")
+        assert photo.status_code == 200
+        assert photo.headers["cache-control"] == "no-store"
         assert client.post(f"/recipes/{recipe.id}/timer/start").status_code == 200
         assert db.query(RecipeCookingTimer).count() == 1
 

@@ -80,6 +80,8 @@ def test_edit_moves_calendar_day_delete_removes_it_and_thumbnail_is_private_cach
     new_day = client.get("/moments?year=2026&month=9&day=2026-09-11")
 
     assert first.status_code == second.status_code == 200
+    assert first.headers["cache-control"] == "no-store"
+    assert client.get(f"/media/moments/{filename}").headers["cache-control"] == "no-store"
     assert first.headers["content-type"].startswith("image/jpeg") and thumbnail.is_file()
     assert download.status_code == 200 and download.content == image_bytes()
     assert "attachment" in download.headers["content-disposition"]

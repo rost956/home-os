@@ -1152,7 +1152,9 @@ async def protect_unsafe_requests(request: Request, call_next):
         "font-src 'self'; object-src 'none'; "
         "base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
     )
-    if response.headers.get("content-type", "").startswith("text/html"):
+    # A shared browser may switch accounts, including inside an installed PWA.
+    # Protect authenticated API responses and downloads as well as HTML.
+    if not request.url.path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -2494,7 +2496,7 @@ def recipe_media(filename: str, user: User = Depends(get_current_user), db: Sess
     path = RECIPE_MEDIA_DIR / safe_name
     if not recipe or not path.is_file():
         raise HTTPException(status_code=404, detail="Файл не найден")
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+    return FileResponse(path)
 
 
 @app.get("/media/moments/thumb/{filename}")
@@ -2508,7 +2510,7 @@ def moment_thumbnail_media(filename: str, user: User = Depends(get_current_user)
         path = ensure_moment_thumbnail(expected_path)
     except (FileNotFoundError, OSError, UnidentifiedImageError):
         raise HTTPException(status_code=404, detail="Файл не найден") from None
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+    return FileResponse(path, media_type="image/jpeg")
 
 
 @app.get("/media/moments/{filename}")
@@ -2519,7 +2521,7 @@ def moment_media(filename: str, user: User = Depends(get_current_user), db: Sess
     path = MOMENT_MEDIA_DIR / safe_name
     if not moment or not path.is_file():
         raise HTTPException(status_code=404, detail="Файл не найден")
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
+    return FileResponse(path)
 
 
 @app.get("/moments/{moment_id}/photo/download")
@@ -2544,11 +2546,7 @@ def chat_media(filename: str, user: User = Depends(get_current_user), db: Sessio
     if not message or not path.is_file():
         raise HTTPException(status_code=404, detail="Файл не найден")
     require_chat_access(db, message.thread_id, user)
-    return FileResponse(
-        path,
-        filename=safe_name,
-        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
-    )
+    return FileResponse(path, filename=safe_name)
 
 
 def other_chat_user(thread: ChatThread, user: User) -> User:
