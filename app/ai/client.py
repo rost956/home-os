@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Sequence
+from functools import lru_cache
+from threading import BoundedSemaphore
 from typing import Protocol, TypeVar
 
 import httpx
@@ -41,6 +43,12 @@ class DisabledAIClient:
         return AIAvailability(state="disabled")
 
 
+@lru_cache(maxsize=4)
+def _inference_slots(capacity: int) -> BoundedSemaphore:
+    # Clients are request-scoped. The single llama-server queue is shared.
+    return BoundedSemaphore(capacity)
+
+
 class LlamaCppClient:
     """Small OpenAI-compatible client for a locally managed llama-server."""
 
@@ -69,7 +77,13 @@ class LlamaCppClient:
         }
         if request.output_mode == "json":
             payload["response_format"] = {"type": "json_object"}
-        response_payload = await self._request("POST", "chat/completions", json=payload)
+        slots = _inference_slots(self.settings.max_concurrency)
+        if not slots.acquire(blocking=False):
+            raise AIUnavailableError("Local AI backend is busy")
+        try:
+            response_payload = await self._request("POST", "chat/completions", json=payload)
+        finally:
+            slots.release()
         try:
             choice = response_payload["choices"][0]
             content = choice["message"]["content"]
@@ -106,7 +120,7 @@ class LlamaCppClient:
             headers["Authorization"] = f"Bearer {self.settings.api_key}"
         url = f"{self.settings.base_url}/{path.lstrip('/')}"
         try:
-            async with httpx.AsyncClient(timeout=timeout, transport=self.transport, headers=headers) as client:
+            async with httpx.AsyncClient(timeout=timeout, transport=self.transport, headers=headers, trust_env=False) as client:
                 response = await client.request(method, url, **kwargs)
                 response.raise_for_status()
                 payload = response.json()

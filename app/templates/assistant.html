@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block head %}<link rel="stylesheet" href="/static/assistant.css?v=1">{% endblock %}
+{% block title %}Помощник · Home OS{% endblock %}
+{% block content %}
+<div class="assistant-page">
+    <div class="page-head compact-head">
+        <div><h1>Помощник</h1>
+            <div class="subline assistant-model">{% if model %}{{ model }} · на домашнем сервере{% else %}Модель не подключена{% endif %}</div>
+        </div>
+        <a href="/ai/settings" class="btn secondary"><svg class="icon"><use href="#i-sliders"/></svg>Доступ</a>
+    </div>
+    {% set modes = [('general','Общий чат','ai'), ('finance','Финансы','finance'), ('recipes','Рецепты','recipes')] %}
+    {% set questions = 'general' in available_modes or 'finance' in available_modes or 'recipes' in available_modes %}
+    <section class="assistant-panel card">
+        {% if questions and model %}
+        <form id="askAssistant">
+            <fieldset class="assistant-modes" aria-label="Режим ответа">
+                {% for key, name, icon in modes if key in available_modes %}
+                <label><input type="radio" name="mode" value="{{ key }}" {% if loop.first %}checked{% endif %}>
+                    <span><svg class="icon"><use href="#i-{{ icon }}"/></svg>{{ name }}</span>
+                </label>
+                {% endfor %}
+            </fieldset>
+            <div class="assistant-intro" id="examples">
+                <span class="assistant-star"><svg class="icon"><use href="#i-ai"/></svg></span>
+                <h2>Чем помочь?</h2>
+                <div id="suggestions"></div>
+            </div>
+            <div id="dialogue" role="log" aria-label="Диалог" aria-live="polite"></div>
+            <div class="assistant-compose">
+                <textarea name="question" rows="2" required aria-label="Ваш вопрос" placeholder="Задайте вопрос…" maxlength="1200"></textarea>
+                <button type="submit" class="btn" title="Отправить" aria-label="Отправить"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+            </div>
+            <div class="assistant-footer">
+                <span class="subline" id="modeNote"></span>
+                <button type="button" id="clearDialogue" class="chip" hidden>Очистить</button>
+            </div>
+        </form>
+        <script src="/static/assistant.js?v=1" defer></script>
+        {% elif not model %}
+        <h2>Модель выключена</h2><p>Проверьте настройки сервера Home AI.</p>
+        {% else %}
+        <h2>Выберите, о чём спросить</h2>
+        <p>Для обычных вопросов достаточно общего чата. Доступ к финансам и рецептам можно разрешить отдельно.</p>
+        <a class="btn" href="/ai/settings">Настроить доступ</a>
+        {% endif %}
+    </section>
+    {% if 'finance' in available_modes or 'menu' in available_modes %}
+    <div class="assistant-actions">
+        {% if 'finance' in available_modes %}<a href="/ai/settings#expense"><svg class="icon"><use href="#i-expenses"/></svg>Подготовить трату</a>{% endif %}
+        {% if 'menu' in available_modes %}<a href="/ai/settings#menu"><svg class="icon"><use href="#i-menu-plan"/></svg>Составить меню</a>{% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

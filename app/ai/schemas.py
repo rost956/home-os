@@ -79,3 +79,22 @@ def parse_structured_response(content: str, schema: type[SchemaT]) -> SchemaT:
         return schema.model_validate(payload)
     except ValidationError as exc:
         raise AIResponseValidationError("AI response does not match the expected schema") from exc
+
+
+class ConversationTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=1200)
+    answer: str = Field(min_length=1, max_length=2800)
+
+
+class GeneralQuestionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=1200)
+    previous: ConversationTurn | None = None
+
+
+class GeneralQuestionResponse(BaseModel):
+    answer: str
+    truncated: bool

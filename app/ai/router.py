@@ -72,21 +72,17 @@ from .permissions import (
     is_ai_domain_allowed,
 )
 from .recipes import RecipeQuestionRequest, RecipeQuestionResponse, answer_recipe_question
-from .schemas import AIHealthResponse
+from .schemas import AICompletionRequest, AIHealthResponse, AIMessage, GeneralQuestionRequest, GeneralQuestionResponse
 from .types import AIActionStatus, AIActionType, AIDomain
 
 router = APIRouter(tags=["home-ai"], dependencies=[Depends(require_ai_module)])
 logger = logging.getLogger("home_ai")
 
 PERMISSION_OPTIONS = (
-    (AIDomain.GENERAL, "Общий чат", "Обычные вопросы без доступа к домашним данным"),
+    (AIDomain.GENERAL, "Общий чат", "Только ваш вопрос и предыдущий ответ в этой вкладке"),
     (AIDomain.FINANCE, "Финансы", "Расходы, доходы, лимиты и прогнозы"),
-    (AIDomain.RECIPES, "Рецепты", "Поиск и рекомендации по сохранённым рецептам"),
-    (AIDomain.MENU, "Меню", "Предложения меню и подготовка изменений"),
-    (AIDomain.PLANNER, "Планировщик", "Чтение планов и подготовка событий"),
-    (AIDomain.WISHLIST, "Хотелки", "Сопоставление желаний с финансовыми данными"),
-    (AIDomain.CHAT, "Чаты", "Локальный поиск с согласием участников"),
-    (AIDomain.TODAY, "Сегодня", "Персональная сводка домашних дел"),
+    (AIDomain.RECIPES, "Рецепты", "Доступные рецепты и история меню"),
+    (AIDomain.MENU, "Меню", "Подбор из ваших и общих рецептов. Сохранение после подтверждения"),
 )
 ACTION_TYPE_LABELS = {
     AIActionType.CREATE_EXPENSE.value: "Добавление расхода",
@@ -179,6 +175,60 @@ async def ai_health(
         state=availability.state,
         model=settings.model if availability.state != "disabled" else None,
     )
+
+
+@router.get("/ai")
+def assistant_page(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    runtime: AISettings = Depends(get_ai_settings),
+):
+    personal = get_ai_user_settings(db, user.id)
+    return request.app.state.render(
+        request,
+        "assistant.html",
+        {
+            "user": user,
+            "available_modes": [domain.value for domain, *_ in PERMISSION_OPTIONS if is_ai_domain_allowed(personal, domain)],
+            "model": runtime.model if runtime.enabled else None,
+        },
+    )
+
+
+@router.post("/api/ai/general/questions", response_model=GeneralQuestionResponse)
+async def general_question(
+    payload: GeneralQuestionRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    client: AIClient = Depends(get_ai_client),
+):
+    if not is_ai_domain_allowed(get_ai_user_settings(db, user.id), AIDomain.GENERAL):
+        raise HTTPException(status_code=403, detail="Общий чат выключен в личных разрешениях")
+    messages = [AIMessage(role="system", content=(
+        "Ты домашний помощник Home OS. Отвечай на языке пользователя, по умолчанию по-русски. "
+        "Давай краткие, конкретные ответы простым текстом, без Markdown. "
+        "У тебя нет доступа к записям, сети или действиям в приложении. Не утверждай, что что-то изменил."
+    ))]
+    if payload.previous:
+        messages.extend([
+            AIMessage(role="user", content=payload.previous.question),
+            AIMessage(role="assistant", content=payload.previous.answer),
+        ])
+    messages.append(AIMessage(role="user", content=payload.question))
+    try:
+        reply = await client.complete(AICompletionRequest(messages=messages, enable_thinking=False))
+    except AIRequestTooLargeError as exc:
+        raise HTTPException(status_code=413, detail="Сократите вопрос или начните заново") from exc
+    except AITimeoutError as exc:
+        raise HTTPException(status_code=504, detail="Модель не успела ответить") from exc
+    except (AIDisabledError, AIUnavailableError) as exc:
+        raise HTTPException(status_code=503, detail="Помощник занят или недоступен") from exc
+    except AIProtocolError as exc:
+        raise HTTPException(status_code=502, detail="Не удалось прочитать ответ") from exc
+    if not reply.content.strip():
+        raise HTTPException(status_code=502, detail="Модель вернула пустой ответ")
+    return GeneralQuestionResponse(answer=reply.content.strip(), truncated=reply.finish_reason == "length")
 
 
 @router.post("/api/ai/finance/questions", response_model=FinanceQuestionResponse)

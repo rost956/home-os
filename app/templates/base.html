@@ -21,6 +21,7 @@
 </head>
 <body class="{% block body_class %}{% endblock %}">
 <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10.5 9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
     <symbol id="i-recipes" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5z"/><path d="M9 7h6"/><path d="M9 11h5"/></symbol>
@@ -120,7 +121,8 @@
                 <details class="nav-group" data-nav-group="service" open>
                 <summary class="nav-group-title">Сервис</summary>
                 {% if home_ai_enabled %}
-                <a href="/ai/settings"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-ai"></use></svg></span><b>Home AI</b></a>
+                <a href="/ai"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-ai"></use></svg></span><b>Помощник</b></a>
+                <a href="/ai/settings"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-ai"></use></svg></span><b>Доступ к ИИ</b></a>
                 {% endif %}
                 <a href="/settings"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-edit"></use></svg></span><b>Настройки</b></a>
                 <a href="/files"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-paperclip"></use></svg></span><b>Файлы</b></a>

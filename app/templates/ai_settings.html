@@ -3,11 +3,11 @@
 {% block content %}
 <div class="page-head compact-head">
     <div>
-        <h1>Home AI</h1>
-        <div class="subline">Локальный помощник и доступ к разделам</div>
+        <h1>Доступ к Home AI</h1>
+        <a href="/ai">Вернуться к помощнику</a>
     </div>
     <span class="ai-runtime-state {{ 'available' if backend_ai_enabled else 'disabled' }}">
-        {{ 'AI-сервер настроен' if backend_ai_enabled else 'AI-сервер выключен' }}
+        {{ 'Модель настроена' if backend_ai_enabled else 'Модель выключена' }}
     </span>
 </div>
 
@@ -17,7 +17,7 @@
             <input type="checkbox" name="enabled" value="1" {% if ai_settings and ai_settings.enabled %}checked{% endif %}>
             <span>
                 <b>Использовать Home AI</b>
-                <small>Главный выключатель для этого аккаунта</small>
+                <small>Отметьте, какие данные можно использовать для ответов. Изменения требуют подтверждения.</small>
             </span>
         </label>
 
@@ -35,7 +35,7 @@
 </section>
 
 {% if ai_settings and ai_settings.enabled and ai_settings.allow_finance %}
-<section class="card ai-expense-draft-card">
+<section id="expense" class="card ai-expense-draft-card">
     <div class="card-head">
         <div>
             <h2>Добавить трату</h2>
@@ -70,7 +70,7 @@
 {% endif %}
 
 {% if ai_settings and ai_settings.enabled and ai_settings.allow_menu %}
-<section class="card ai-expense-draft-card">
+<section id="menu" class="card ai-expense-draft-card">
     <div class="card-head">
         <div>
             <h2>Составить меню</h2>
