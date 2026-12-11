@@ -323,6 +323,7 @@ def test_fuel_push_controls_complete_browser_click_flow(client, make_user, login
             page.locator("#fuelPushEnable").click()
             page.wait_for_function("document.getElementById('fuelPushStatus').textContent.includes('подключено')")
             assert "подключено" in page.locator("#fuelPushStatus").text_content().lower()
+            assert page.locator("#logoutPushEndpoint").input_value() == "https://fcm.googleapis.com/push/browser-test"
             page.locator("#fuelPushTest").click()
             page.wait_for_function("document.getElementById('fuelPushStatus').textContent.includes('1')")
             assert "1" in page.locator("#fuelPushStatus").text_content()
@@ -335,6 +336,15 @@ def test_fuel_push_controls_complete_browser_click_flow(client, make_user, login
             assert page.evaluate(
                 "() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) === innerWidth"
             )
+            # The browser still has a subscription, but the server may reject its renewal.
+            page.evaluate("""() => {
+                const send = window.fetch;
+                window.fetch = (url, options) => url === '/api/push/subscriptions'
+                    ? Promise.resolve(new Response('', {status: 503})) : send(url, options);
+            }""")
+            page.set_content(client.get("/planner").text, wait_until="load")
+            page.get_by_text("Сервер не сохранил подписку").wait_for(timeout=5000)
+            assert "hidden" not in (page.locator("[data-push-enable]").get_attribute("class") or "").split()
             assert page_errors == []
         finally:
             browser.close()

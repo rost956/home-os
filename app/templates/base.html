@@ -154,7 +154,9 @@
     const themeToggle = document.getElementById('themeToggle');
     function storageGet(key) { try { return localStorage.getItem(key); } catch (error) { return null; } }
     function storageSet(key, value) { try { localStorage.setItem(key, value); } catch (error) {} }
-    let lastUnread = Number(storageGet('lastUnreadCount') || '0');
+    const unreadKey = 'lastUnreadCount:{{ user.id }}';
+    const logoutEndpoint = document.getElementById('logoutPushEndpoint');
+    let lastUnread = Number(storageGet(unreadKey) || '0');
     let pushNotificationsEnabled = false;
 
     function setBadge(count) {
@@ -181,7 +183,7 @@
                 }
             }
             lastUnread = count;
-            storageSet('lastUnreadCount', String(count));
+            storageSet(unreadKey, String(count));
         } catch (e) {}
     }
 
@@ -242,6 +244,7 @@
             body: JSON.stringify(subscription)
         });
         if (!saveResponse.ok) return {ok:false, error:'Сервер не сохранил подписку'};
+        if (logoutEndpoint) logoutEndpoint.value = subscription.endpoint;
         pushNotificationsEnabled = true;
         return {ok:true, registration, subscription};
     }
@@ -257,6 +260,7 @@
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({endpoint})
         });
+        if (response.ok && logoutEndpoint) logoutEndpoint.value = '';
         pushNotificationsEnabled = false;
         return {ok:response.ok};
     }
@@ -474,7 +478,7 @@ if ('serviceWorker' in navigator) {
     window.addEventListener('load', async () => {
         try {
             const registration = await navigator.serviceWorker.register('/service-worker.js?v=3', {scope: '/', updateViaCache: 'none'});
-            await registration.update().catch(() => {});
+            void registration.update().catch(() => {});
             const subscription = await registration.pushManager.getSubscription();
             const logoutEndpoint = document.getElementById('logoutPushEndpoint');
             if (subscription && logoutEndpoint) logoutEndpoint.value = subscription.endpoint;

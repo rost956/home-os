@@ -231,8 +231,9 @@ if (pushPanel) {
         const registration = await window.homePush.ensureServiceWorkerRegistration();
         const subscription = registration ? await registration.pushManager.getSubscription() : null;
         if (subscription && Notification.permission === 'granted') {
-            await window.homePush.registerPushSubscription();
-            setEnabled(true);
+            const result = await window.homePush.registerPushSubscription();
+            setEnabled(result.ok);
+            if (!result.ok) status.textContent = result.error || 'Не удалось включить уведомления';
         } else {
             setEnabled(false);
         }
@@ -245,7 +246,7 @@ if (pushPanel) {
             return;
         }
         status.textContent = 'Включаем уведомления…';
-        const result = await window.homePush.registerPushSubscription();
+        const result = await window.homePush.registerPushSubscription().catch(() => ({ok: false}));
         if (!result.ok) {
             status.textContent = result.error || 'Не удалось включить уведомления';
             return;
@@ -254,7 +255,7 @@ if (pushPanel) {
     });
     disable.addEventListener('click', async () => {
         status.textContent = 'Отключаем уведомления…';
-        const result = await window.homePush.unregisterPushSubscription();
+        const result = await window.homePush.unregisterPushSubscription().catch(() => ({ok: false}));
         status.textContent = result.ok ? 'Уведомления отключены на этом устройстве' : 'Не удалось отключить уведомления';
         if (result.ok) setEnabled(false);
     });
