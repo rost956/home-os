@@ -176,3 +176,35 @@ def test_wishlist_status_and_done_flag_stay_in_sync(client, db, make_user, login
         client.post(f"/wishlist/{wish.id}/toggle", follow_redirects=False)
         db.refresh(wish)
         assert (wish.status, wish.is_done) == (status, done)
+
+
+def test_monthly_payments_share_one_category_and_cannot_be_charged_by_a_stale_request(db, make_user):
+    from datetime import date
+
+    from app.database import SessionLocal
+    from app.main import apply_due_recurring_expenses
+    from app.models import RecurringExpense, User
+
+    owner = make_user("monthly")
+    book = ExpenseList(owner_id=owner.id, title="Дом")
+    db.add(book)
+    db.flush()
+    for name in ("Интернет", "Аренда"):
+        db.add(RecurringExpense(
+            owner_id=owner.id, expense_list_id=book.id, category_name="Жильё",
+            title=name, amount=Decimal("100"), day_of_month=31,
+        ))
+    db.commit()
+    due = date(2026, 2, 28)
+    with SessionLocal() as concurrent:
+        actor = concurrent.get(User, owner.id)
+        pending = concurrent.query(RecurringExpense).all()
+        assert apply_due_recurring_expenses(db, owner, due) == 2
+        assert db.query(ExpenseCategory).count() == 1
+        assert all(item.last_applied_month is None for item in pending)
+        assert apply_due_recurring_expenses(concurrent, actor, due) == 0
+    assert db.query(ExpenseItem).count() == 2
+    assert apply_due_recurring_expenses(db, owner, date(2026, 3, 30)) == 0
+    assert apply_due_recurring_expenses(db, owner, date(2026, 3, 31)) == 2
+    assert db.query(ExpenseCategory).count() == 1
+    assert db.query(ExpenseItem).count() == 4

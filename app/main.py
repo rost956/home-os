@@ -2171,7 +2171,7 @@ def find_or_create_expense_category(db: Session, expense_list: ExpenseList, name
     for category in expense_list.categories:
         if category.name.lower() == clean.lower():
             return category
-    category = ExpenseCategory(expense_list_id=expense_list.id, name=clean)
+    category = ExpenseCategory(expense_list=expense_list, name=clean)
     db.add(category)
     db.flush()
     return category
@@ -2259,11 +2259,24 @@ def apply_due_recurring_expenses(db: Session, user: User, today: date | None = N
             changed = True
             continue
         due_date = clamp_month_day(current_day.year, current_day.month, item.day_of_month)
-        if item.last_applied_month == current_month or current_day < due_date:
+        if (item.last_applied_month or "") >= current_month or current_day < due_date:
+            continue
+        # A manual request and the background task may read the same unpaid row.
+        # Claim it in the same transaction that writes the expense.
+        claim = db.execute(
+            update(RecurringExpense)
+            .where(
+                RecurringExpense.id == item.id,
+                RecurringExpense.owner_id == user.id,
+                RecurringExpense.is_active.is_(True),
+                RecurringExpense.last_applied_month == item.last_applied_month,
+            )
+            .values(last_applied_month=current_month)
+        )
+        if not claim.rowcount:
             continue
         category = find_or_create_expense_category(db, item.expense_list, item.category_name)
         db.add(ExpenseItem(category_id=category.id, title=item.title, amount=item.amount, created_at=msk_date_to_utc_naive(due_date)))
-        item.last_applied_month = current_month
         added += 1
         changed = True
     if changed:
