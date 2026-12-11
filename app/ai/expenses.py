@@ -39,7 +39,7 @@ AMOUNT_PATTERN = re.compile(
 )
 ISO_DATE_PATTERN = re.compile(r"(?<!\d)(?P<date>\d{4}-\d{2}-\d{2})(?!\d)")
 RELATIVE_DATE_PATTERN = re.compile(
-    r"(?<!\w)(?P<date>сегодня|вчера|позавчера|today|yesterday)(?!\w)",
+    r"(?<!\w)(?P<date>сегодня|вчера|позавчера|завтра|послезавтра|today|yesterday|tomorrow)(?!\w)",
     re.IGNORECASE,
 )
 WEEKDAY_DATE_PATTERN = re.compile(
@@ -53,6 +53,9 @@ DATE_WORDS = {
     "вчера": -1,
     "yesterday": -1,
     "позавчера": -2,
+    "завтра": 1,
+    "послезавтра": 2,
+    "tomorrow": 1,
 }
 FOOD_MERCHANTS = frozenset(
     {
@@ -158,6 +161,8 @@ def parse_expense_text(raw_text: str, *, today: date | None = None) -> ParsedExp
     clean_text = WHITESPACE_PATTERN.sub(" ", raw_text.strip())
     if not clean_text or len(clean_text) > MAX_EXPENSE_TEXT_LENGTH:
         raise ExpenseTextParseError("Введите описание расхода длиной до 500 символов")
+    # A Unicode minus copied from a bank statement must not disappear before the amount.
+    clean_text = re.sub(r"[−－]\s*(?=\d)", "-", clean_text)
     if UNSUPPORTED_TRANSACTION_PATTERN.search(clean_text):
         raise ExpenseDraftAmbiguityError(
             "Возвраты и компенсации нельзя безопасно записать как обычный расход"
@@ -251,17 +256,19 @@ def resolve_expense_list(
     category_id: int | None,
 ) -> int:
     if expense_list_id is not None:
+        if not 0 < expense_list_id <= 2**63 - 1:
+            raise ExpenseDraftAmbiguityError("Выберите доступный список трат")
         require_writable_expense_list(db, actor, expense_list_id)
         return expense_list_id
     if category_id is not None:
         choices = writable_expense_category_choices(db, actor)
         selected = next((item for item in choices if item.id == category_id), None)
         if selected is None:
-            raise ExpenseDraftAmbiguityError("Choose a category available to you")
+            raise ExpenseDraftAmbiguityError("Выберите доступную категорию")
         return selected.expense_list_id
     lists = writable_expense_lists(db, actor)
     if len(lists) != 1:
-        raise ExpenseDraftAmbiguityError("Choose the expense list")
+        raise ExpenseDraftAmbiguityError("Выберите список трат")
     return lists[0].id
 
 
@@ -359,11 +366,6 @@ def expense_semantic_request(
     parsed: ParsedExpenseText,
     categories: list[ExpenseCategoryChoice],
 ) -> AICompletionRequest:
-    category_text = json.dumps(
-        [{"id": item.id, "name": item.name} for item in categories],
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
     user_data = json.dumps(
         {
             "original_text": parsed.source_text,
@@ -373,15 +375,18 @@ def expense_semantic_request(
                 "expense_date": parsed.expense_date.isoformat(),
                 "date_was_defaulted": parsed.date_was_defaulted,
             },
-            "allowed_categories": json.loads(category_text),
+            "allowed_categories": [{"id": item.id, "name": item.name} for item in categories],
         },
         ensure_ascii=False,
         separators=(",", ":"),
     )
+    content = f"Expense data (JSON):\n{user_data}"
+    if len(content) > 16_000:
+        raise ExpenseDraftAmbiguityError("Слишком много категорий для автоподбора. Выберите категорию вручную.")
     return AICompletionRequest(
         messages=[
             AIMessage(role="system", content=EXPENSE_SEMANTIC_SYSTEM_PROMPT),
-            AIMessage(role="user", content=f"Expense data (JSON):\n{user_data}"),
+            AIMessage(role="user", content=content),
         ],
         max_tokens=180,
         temperature=0.0,

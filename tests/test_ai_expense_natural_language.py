@@ -96,6 +96,22 @@ def test_amount_forms(text: str, amount: Decimal):
     assert parse_expense_text(text, today=REFERENCE_DAY).amount == amount
 
 
+@pytest.mark.parametrize("text", ["Кофе −250", "Кофе − 250 ₽", "Кофе －250"])
+def test_unicode_minus_does_not_create_a_positive_payment(text):
+    with pytest.raises(ExpenseTextParseError):
+        parse_expense_text(text, today=REFERENCE_DAY)
+
+
+def test_too_many_categories_requests_manual_choice():
+    parsed = parse_expense_text("кофе 200", today=REFERENCE_DAY)
+    categories = [
+        ExpenseCategoryChoice(id=i, name="а" * 100, expense_list_id=1, expense_list_title="Дом")
+        for i in range(1, 160)
+    ]
+    with pytest.raises(ExpenseDraftAmbiguityError, match="вручную"):
+        expense_semantic_request(parsed, categories)
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -103,6 +119,8 @@ def test_amount_forms(text: str, amount: Decimal):
         ("пятого числа корм коту 1200", date(2026, 9, 5)),
         ("5 сентября 2025 корм коту 1200", date(2025, 9, 5)),
         ("в субботу кино 980", date(2026, 9, 5)),
+        ("билеты 250 завтра", date(2026, 9, 8)),
+        ("такси 300 послезавтра", date(2026, 9, 9)),
     ],
 )
 def test_expense_date_variants_are_resolved_without_defaulting(text: str, expected: date):
