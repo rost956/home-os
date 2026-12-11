@@ -81,8 +81,8 @@ logger = logging.getLogger("home_ai")
 PERMISSION_OPTIONS = (
     (AIDomain.GENERAL, "Общий чат", "Только ваш вопрос и предыдущий ответ в этой вкладке"),
     (AIDomain.FINANCE, "Финансы", "Расходы, доходы, лимиты и прогнозы"),
-    (AIDomain.RECIPES, "Рецепты", "Доступные рецепты и история меню"),
-    (AIDomain.MENU, "Меню", "Подбор из ваших и общих рецептов. Сохранение после подтверждения"),
+    (AIDomain.RECIPES, "Рецепты", "Ваши рецепты, таймеры и история меню"),
+    (AIDomain.MENU, "Меню", "Подбор из ваших рецептов. Сохранение после подтверждения"),
 )
 ACTION_TYPE_LABELS = {
     AIActionType.CREATE_EXPENSE.value: "Добавление расхода",
