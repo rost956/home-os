@@ -107,6 +107,17 @@ def test_recipe_constraints_survive_preprocessing(question: str, expected_argume
     assert not set(analysis.arguments).intersection({"user_id", "recipe_id"})
 
 
+def test_russian_recipe_search_and_exclusions_ignore_case(db, make_user):
+    user = make_user("recipe-cyrillic")
+    wanted = add_recipe(db, user, "Плов", "Курица, Рис")
+    add_recipe(db, user, "Суп", "Рис, РЫБА")
+
+    call = RecipeToolCall(tool=RecipeToolName.SEARCH, arguments={"ingredient": "рис", "exclude_ingredient": "рыб"})
+    result = execute_recipe_tool(db, user, call, today=TODAY)
+
+    assert [item.recipe_id for item in result.data.candidates] == [wanted.id]
+
+
 def test_multiple_include_and_exclude_constraints_are_applied_by_owner_scoped_query(db, make_user):
     user = make_user("recipe-multiple-constraints")
     wanted = add_recipe(db, user, "Wanted", "картошка, грибы, зелень")

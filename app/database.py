@@ -11,6 +11,10 @@ engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=Tr
 if DATABASE_URL.startswith("sqlite"):
     @event.listens_for(engine, "connect")
     def configure_sqlite(connection, _connection_record) -> None:
+        # SQLAlchemy implements ilike() with lower(), which SQLite limits to ASCII.
+        connection.create_function(
+            "lower", 1, lambda value: None if value is None else str(value).lower(), deterministic=True
+        )
         cursor = connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=30000")
