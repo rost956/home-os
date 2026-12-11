@@ -114,8 +114,11 @@
             ? `<a class="attachment-link" href="${escapeHtml(message.attachment_path)}" target="_blank" rel="noopener"><svg class="icon"><use href="#i-paperclip"></use></svg> файл</a>`
             : '';
         bubble.innerHTML = `<div class="bubble-meta">@${escapeHtml(message.sender_username)} · ${escapeHtml(message.created_at)} <button type="button" class="reply-btn" data-reply-id="${messageId}" data-reply-text="${escapeHtml(message.text)}" title="Ответить" aria-label="Ответить"><svg class="icon"><use href="#i-reset"></use></svg></button></div>${replyPreviewHtml(message)}<div class="bubble-text">${linkify(message.text)}</div>${attachment}`;
-        chatBox.appendChild(bubble);
-        scrollDown();
+        const follow = isNearBottom() || Number(message.sender_id) === userId;
+        let previous = chatBox.lastElementChild;
+        while (previous && Number(previous.dataset.messageId) > messageId) previous = previous.previousElementSibling;
+        chatBox.insertBefore(bubble, previous ? previous.nextElementSibling : chatBox.firstElementChild);
+        if (follow) scrollDown();
     }
     function fitTextarea() {
         textarea.style.height = 'auto';
@@ -204,20 +207,30 @@
             0
         );
     }
+    // Only delivered pages can advance the cursor. Live messages may arrive
+    // ahead of a batch that was missed while the connection was offline.
+    let afterId = latestMessageId();
+    let syncing = false;
     async function syncMessages() {
+        if (disposed || syncing) return;
+        syncing = true;
         try {
-            let afterId = latestMessageId();
             for (let pageNumber = 0; pageNumber < 20; pageNumber += 1) {
                 const response = await fetch(`/api/chats/${threadId}/messages?after_id=${afterId}`, {cache: 'no-store'});
                 if (!response.ok) return;
                 const data = await response.json();
                 const messages = Array.isArray(data.messages) ? data.messages : [];
                 messages.forEach(appendMessage);
-                const nextId = latestMessageId();
-                if (!data.has_more || nextId <= afterId) return;
+                const nextId = Number(messages.at(-1)?.id);
+                if (!Number.isFinite(nextId) || nextId <= afterId) return;
                 afterId = nextId;
+                if (!data.has_more) return;
             }
-        } catch (error) {}
+        } catch (error) {
+            // Retry from the last delivered page on the next sync.
+        } finally {
+            syncing = false;
+        }
     }
     function scheduleReconnect() {
         if (disposed || reconnectTimer) return;
@@ -241,7 +254,8 @@
         });
         nextSocket.addEventListener('message', handleSocketMessage);
         nextSocket.addEventListener('close', () => {
-            if (socket === nextSocket) socket = null;
+            if (socket !== nextSocket) return;
+            socket = null;
             selfTypingSent = false;
             scheduleReconnect();
         });
@@ -293,7 +307,13 @@
     window.addEventListener('pagehide', () => {
         disposed = true;
         if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = null;
         if (socket) socket.close();
+    });
+    window.addEventListener('pageshow', (event) => {
+        if (!event.persisted) return;
+        disposed = false;
+        connectSocket();
     });
     connectSocket();
     scrollDown();

@@ -121,3 +121,22 @@ def test_chat_reply_cannot_reference_another_thread(client, db, make_user, login
     assert response.status_code == 303
     sent = db.query(ChatThreadMessage).filter(ChatThreadMessage.thread_id == first.id).one()
     assert sent.reply_to_id is None
+
+
+def test_incremental_sync_marks_only_delivered_messages_read_and_detects_exact_last_page(client, db, make_user, login):
+    author = make_user("author")
+    reader = make_user("reader")
+    thread = ChatThread(title="Чат", created_by_id=author.id, user_a_id=author.id, user_b_id=reader.id)
+    db.add(thread)
+    db.flush()
+    db.add_all(ChatThreadMessage(thread_id=thread.id, sender_id=author.id, text=str(i)) for i in range(401))
+    db.commit()
+    login(reader.username)
+    first_id = db.query(ChatThreadMessage).order_by(ChatThreadMessage.id).first().id
+    url = f"/api/chats/{thread.id}/messages"
+    page = client.get(url, params={"after_id": first_id}).json()
+    assert len(page["messages"]) == 200 and page["has_more"]
+    assert db.query(ChatThreadMessage).filter_by(is_read=False).count() == 201
+    page = client.get(url, params={"after_id": page["messages"][-1]["id"]}).json()
+    assert len(page["messages"]) == 200 and not page["has_more"]
+    assert db.query(ChatThreadMessage).filter_by(is_read=False).one().id == first_id

@@ -2588,16 +2588,15 @@ def other_chat_user(thread: ChatThread, user: User) -> User:
     return thread.user_b if thread.user_a_id == user.id else thread.user_a
 
 
-def mark_thread_read(db: Session, thread_id: int, user: User) -> None:
-    db.execute(
-        update(ChatThreadMessage)
-        .where(
-            ChatThreadMessage.thread_id == thread_id,
-            ChatThreadMessage.sender_id != user.id,
-            ChatThreadMessage.is_read.is_(False),
-        )
-        .values(is_read=True)
+def mark_thread_read(db: Session, thread_id: int, user: User, *, message_ids: list[int] | None = None) -> None:
+    statement = update(ChatThreadMessage).where(
+        ChatThreadMessage.thread_id == thread_id,
+        ChatThreadMessage.sender_id != user.id,
+        ChatThreadMessage.is_read.is_(False),
     )
+    if message_ids is not None:
+        statement = statement.where(ChatThreadMessage.id.in_(message_ids))
+    db.execute(statement.values(is_read=True))
     db.commit()
 
 
@@ -5859,6 +5858,7 @@ def chat_messages_since(
     db: Session = Depends(get_db),
 ):
     thread = require_chat_access(db, thread_id, user)
+    page_size = 200
     messages = db.scalars(
         select(ChatThreadMessage)
         .options(
@@ -5867,14 +5867,14 @@ def chat_messages_since(
         )
         .where(ChatThreadMessage.thread_id == thread.id, ChatThreadMessage.id > max(0, after_id))
         .order_by(ChatThreadMessage.id)
-        .limit(200)
+        .limit(page_size + 1)
     ).all()
-    if any(message.sender_id != user.id and not message.is_read for message in messages):
-        mark_thread_read(db, thread.id, user)
-    return {
-        "messages": [chat_message_payload(message) for message in messages],
-        "has_more": len(messages) == 200,
-    }
+    page = messages[:page_size]
+    payload = [chat_message_payload(message) for message in page]
+    unread = [message.id for message in page if message.sender_id != user.id and not message.is_read]
+    if unread:
+        mark_thread_read(db, thread.id, user, message_ids=unread)
+    return {"messages": payload, "has_more": len(messages) > page_size}
 
 
 @app.get("/chats")
@@ -6105,7 +6105,6 @@ async def chat_socket(websocket: WebSocket, thread_id: int):
         await chat_manager.connect(thread_id, user.id, websocket)
         touch_user_presence(db, user)
         await chat_manager.broadcast(thread_id, {"type": "presence", "user_id": user.id, "username": user.username, **presence_info(user)})
-        mark_thread_read(db, thread_id, user)
         while True:
             packet = await websocket.receive()
             if packet.get("type") == "websocket.disconnect":
