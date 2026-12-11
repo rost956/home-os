@@ -1,5 +1,5 @@
 import os
-from datetime import timedelta
+from datetime import UTC, timedelta
 from io import BytesIO
 
 import pytest
@@ -63,7 +63,7 @@ def test_orphan_cleanup_obeys_grace_and_never_follows_symlinks(db, make_user, tm
     fresh = SHARED_FILES_DIR / "99992"
     old.mkdir(parents=True, exist_ok=True)
     fresh.mkdir(parents=True, exist_ok=True)
-    old_time = (now - timedelta(hours=25)).timestamp()
+    old_time = (now - timedelta(hours=25)).replace(tzinfo=UTC).timestamp()
     os.utime(old, (old_time, old_time))
     cleanup = cleanup_all(db, root=SHARED_FILES_DIR, now=now, orphan_grace=timedelta(hours=24))
     assert cleanup.orphans_removed == 1 and not old.exists() and fresh.exists()
@@ -138,3 +138,36 @@ def test_expired_cleanup_removes_derived_preview_directory(client, db, make_user
 
     assert cleanup_expired_transfers(db, root=SHARED_FILES_DIR, now=now_utc()).transfers_removed == 1
     assert not preview_dir.exists()
+
+
+def test_extending_an_active_link_adds_time_to_existing_expiry(client, db, make_user, login):
+    owner = make_user("active-transfer")
+    login(owner.username)
+    expires = now_utc() + timedelta(days=3)
+    transfer, _, _ = add_transfer(db, owner, expires_at=expires)
+    response = client.post(f"/files/{transfer.id}/extend", data={"ttl": "1h"}, follow_redirects=False)
+    assert response.status_code == 303
+    db.refresh(transfer)
+    assert transfer.expires_at == expires + timedelta(hours=1)
+
+
+def test_cleanup_rechecks_expiry_if_link_was_renewed_during_scan(db, make_user, monkeypatch):
+    owner = make_user("renewed")
+    now = now_utc()
+    first, _, _ = add_transfer(db, owner, expires_at=now - timedelta(hours=1))
+    second, _, path = add_transfer(db, owner, expires_at=now)
+    first_id = first.id
+    second_id = second.id
+    original = sharing.remove_transfer_storage
+
+    def renew_second(root, transfer_id):
+        original(root, transfer_id)
+        if transfer_id == first_id:
+            second.expires_at = now + timedelta(days=1)
+
+    monkeypatch.setattr(sharing, "remove_transfer_storage", renew_second)
+    summary = cleanup_expired_transfers(db, root=SHARED_FILES_DIR, now=now)
+    assert summary.transfers_removed == 1
+    assert summary.failures == 0
+    assert db.get(TemporaryFileTransfer, second_id) is not None
+    assert path.exists()

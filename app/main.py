@@ -8104,7 +8104,7 @@ def file_transfer_extend(transfer_id: int, ttl: str = Form("24h"), user: User = 
     transfer = require_owned_file_transfer(db, transfer_id, user)
     if ttl not in FILE_SHARE_TTLS:
         return redirect_notice(f"/files/{transfer.id}", "Выберите корректный срок продления.")
-    transfer.expires_at = utc_now_naive() + FILE_SHARE_TTLS[ttl][0]
+    transfer.expires_at = max(transfer.expires_at, utc_now_naive()) + FILE_SHARE_TTLS[ttl][0]
     db.commit()
     logger.info("Temporary file transfer extended transfer_id=%s owner_id=%s", transfer.id, user.id)
     return redirect_notice(f"/files/{transfer.id}", "Срок действия ссылки продлён")

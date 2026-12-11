@@ -14,7 +14,7 @@ from typing import Iterable
 
 from fastapi import UploadFile
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.models import TemporaryFileTransfer, TemporarySharedFile
@@ -262,11 +262,27 @@ def cleanup_transfer(db: Session, transfer: TemporaryFileTransfer, *, root: Path
 
 def cleanup_expired_transfers(db: Session, *, root: Path, now: datetime, owner_id: int | None = None) -> CleanupSummary:
     summary = CleanupSummary()
-    statement = select(TemporaryFileTransfer).where(TemporaryFileTransfer.expires_at <= utc_naive(now)).order_by(TemporaryFileTransfer.id)
+    expired = TemporaryFileTransfer.expires_at <= utc_naive(now)
+    statement = (
+        select(TemporaryFileTransfer.id, TemporaryFileTransfer.public_token)
+        .where(expired)
+        .order_by(TemporaryFileTransfer.id)
+    )
     if owner_id is not None:
         statement = statement.where(TemporaryFileTransfer.owner_id == owner_id)
-    for transfer in list(db.scalars(statement)):
+    for transfer_id, token in db.execute(statement).all():
         try:
+            # Recheck after the initial scan and take a write lock before touching
+            # storage. The owner may have extended the link while we were waiting.
+            claim = db.execute(
+                update(TemporaryFileTransfer)
+                .where(TemporaryFileTransfer.id == transfer_id, TemporaryFileTransfer.public_token == token, expired)
+                .values(updated_at=TemporaryFileTransfer.updated_at)
+            )
+            if not claim.rowcount:
+                db.rollback()
+                continue
+            transfer = db.get(TemporaryFileTransfer, transfer_id)
             result = cleanup_transfer(db, transfer, root=root)
             db.commit()
             summary.transfers_removed += 1
@@ -275,7 +291,7 @@ def cleanup_expired_transfers(db: Session, *, root: Path, now: datetime, owner_i
         except Exception as exc:
             db.rollback()
             summary.failures += 1
-            logger.error("Temporary transfer cleanup failed transfer_id=%s error=%s", transfer.id, type(exc).__name__)
+            logger.error("Temporary transfer cleanup failed transfer_id=%s error=%s", transfer_id, type(exc).__name__)
     return summary
 
 
@@ -285,7 +301,7 @@ def cleanup_orphans(db: Session, *, root: Path, now: datetime, grace: timedelta)
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     known_ids = {str(value) for value in db.scalars(select(TemporaryFileTransfer.id))}
-    threshold = utc_naive(now).timestamp() - grace.total_seconds()
+    threshold = utc_naive(now).replace(tzinfo=UTC).timestamp() - grace.total_seconds()
     for child in root.iterdir():
         if not child.name.isdigit() or child.name in known_ids:
             continue
