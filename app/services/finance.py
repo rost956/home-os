@@ -249,6 +249,7 @@ def expense_forecast_from_lists(
 ) -> dict[str, Any]:
     """Existing weekday/category forecast, made deterministic for callers and tests."""
     current_day = today or today_msk()
+    history_start = current_day - timedelta(days=364)
     daily: dict[date, Decimal] = defaultdict(lambda: ZERO)
     category_daily: dict[str, dict[date, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
     for expense_list in expense_lists:
@@ -257,7 +258,7 @@ def expense_forecast_from_lists(
                 if not item.include_in_analytics or not item.include_in_forecast:
                     continue
                 item_day = msk_date(item.created_at)
-                if item_day is None or item_day < current_day - timedelta(days=364):
+                if item_day is None or not history_start <= item_day <= current_day:
                     continue
                 daily[item_day] += item.amount
                 category_daily[category.name][item_day] += item.amount
@@ -342,15 +343,16 @@ def summarize_cashflow(
 ) -> CashflowSummary:
     income_by_day: dict[date, Decimal] = defaultdict(lambda: ZERO)
     expense_by_day: dict[date, Decimal] = defaultdict(lambda: ZERO)
+    actual_end = min(date_to, today)
     for item in incomes:
         item_day = msk_date(item.received_at)
-        if item_day is not None and date_from <= item_day <= min(date_to, today):
+        if item_day is not None and date_from <= item_day <= actual_end:
             income_by_day[item_day] += item.amount
     for expense_list in expense_lists:
         for category in expense_list.categories:
             for item in category.items:
                 item_day = msk_date(item.created_at)
-                if item.include_in_analytics and item_day is not None and date_from <= item_day <= date_to:
+                if item.include_in_analytics and item_day is not None and date_from <= item_day <= actual_end:
                     expense_by_day[item_day] += item.amount
     income_total = sum(income_by_day.values(), ZERO)
     expense_total = sum(expense_by_day.values(), ZERO)

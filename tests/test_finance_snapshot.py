@@ -19,6 +19,7 @@ from app.services.finance import (
     build_finance_snapshot,
     expense_period_bounds,
     previous_expense_period_bounds,
+    summarize_cashflow,
 )
 from app.timezone import msk_date_to_utc_naive
 
@@ -201,6 +202,24 @@ def test_incomplete_period_comparison_limits_recurring_and_drivers(db, make_user
     assert len(snapshot.recurring_payments) == 1
     assert snapshot.recurring_payments[0].title == "Интернет"
     assert snapshot.forecast.recurring_by_day[date(2026, 3, 10)] == Decimal("100.00")
+
+
+def test_future_expenses_are_not_actual_cashflow_or_forecast_history(db, make_user):
+    user = make_user("planned-expenses")
+    expense_list, food, *_ = create_expense_list(db, user)
+    add_expense(db, food, "Абонемент", "1250", date(2026, 4, 20))
+    db.commit()
+    today = date(2026, 4, 10)
+
+    snapshot = build_finance_snapshot(db, user, today=today)
+    cashflow = summarize_cashflow(
+        [expense_list], [], date_from=date(2026, 4, 1), date_to=date(2026, 4, 30), today=today
+    )
+
+    assert snapshot.period_expense_total == Decimal("1250")
+    assert snapshot.expense_total == cashflow.expense_total == 0
+    assert cashflow.expense_by_day == {}
+    assert snapshot.forecast.history_days == 0
 
 
 def test_recurring_forecast_without_history_has_exact_values(db, make_user):
