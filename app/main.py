@@ -177,6 +177,7 @@ from .services.planner import (
     calendar_occurrences,
     format_planner_date_range,
     iter_occurrences_in_range,
+    upcoming_occurrences,
 )
 from .services.planner_push import PyWebPushSender, run_delivery_cycle
 from .services.planner_reminders import (
@@ -7021,6 +7022,8 @@ def parse_planner_recurrence(frequency: str, interval: str, until: str, start_da
         raise ValueError("Интервал повторения должен быть целым числом") from exc
     if clean_interval < 1:
         raise ValueError("Интервал повторения должен быть не меньше 1")
+    if clean_interval > date.max.toordinal():
+        raise ValueError("Интервал повторения превышает диапазон календаря")
     try:
         clean_until = date.fromisoformat(until) if until.strip() else None
     except ValueError as exc:
@@ -7078,13 +7081,15 @@ def render_planner_page(
             "is_today": current_day == msk_today(),
         })
         current_day += timedelta(days=1)
-    selected_items = [occurrence.item for occurrence in occurrences_by_day.get(selected_day, [])]
+    selected_items = [occurrence.event for occurrence in occurrences_by_day.get(selected_day, [])]
+    today = msk_today()
+    horizon = today + timedelta(days=366)
     upcoming_candidates = db.scalars(
         select(PlannerItem)
         .options(selectinload(PlannerItem.reminders))
-        .where(PlannerItem.owner_id == user.id, PlannerItem.is_done.is_(False), PlannerItem.scheduled_for <= msk_today() + timedelta(days=366))
+        .where(PlannerItem.owner_id == user.id, PlannerItem.is_done.is_(False), PlannerItem.scheduled_for <= horizon)
     ).all()
-    upcoming = [occurrence for item in upcoming_candidates for occurrence in iter_occurrences_in_range(item, msk_today(), msk_today() + timedelta(days=366))][:6]
+    upcoming = upcoming_occurrences(upcoming_candidates, today, horizon)
     return render(request, "planner.html", {
         "user": user,
         "today": msk_today(),
@@ -7154,7 +7159,7 @@ def planner_create(
         )
     item_start_time = parse_planner_time(start_time)
     item_end_time = parse_planner_time(end_time)
-    if item_start_time and item_end_time and item_end_time <= item_start_time:
+    if item_end_date is None and item_start_time and item_end_time and item_end_time <= item_start_time:
         raise HTTPException(status_code=400, detail="Время окончания должно быть позже начала")
     item_color = color.strip().lower()
     if not re.fullmatch(r"#[0-9a-f]{6}", item_color):
@@ -7218,7 +7223,7 @@ def planner_update(
         )
     item_start_time = parse_planner_time(start_time)
     item_end_time = parse_planner_time(end_time)
-    if item_start_time and item_end_time and item_end_time <= item_start_time:
+    if item_end_date is None and item_start_time and item_end_time and item_end_time <= item_start_time:
         raise HTTPException(status_code=400, detail="Время окончания должно быть позже начала")
     item.title = clean_title[:180]
     item.description = clean_optional_text(description, 10_000)
@@ -8480,7 +8485,7 @@ def import_data_json(
                 recurrence_frequency, recurrence_interval, recurrence_until = parse_planner_recurrence(str(raw_item.get("recurrence_frequency") or ""), str(raw_item.get("recurrence_interval") or "1"), str(raw_item.get("recurrence_until") or ""), item_day)
                 start_time = parse_planner_time(str(raw_item.get("start_time") or ""))
                 end_time = parse_planner_time(str(raw_item.get("end_time") or ""))
-                if start_time and end_time and end_time <= start_time:
+                if item_end_date is None and start_time and end_time and end_time <= start_time:
                     raise ValueError
                 raw_color = str(raw_item.get("color") or "#2563eb").lower()
                 item = PlannerItem(

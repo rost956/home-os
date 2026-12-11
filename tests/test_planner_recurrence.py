@@ -31,3 +31,9 @@ def test_recurring_multi_day_occurrence_keeps_duration_and_lookback():
     assert occurrences[0].start_date == date(2026, 8, 30)
     assert occurrences[0].end_date == date(2026, 9, 1)
     assert occurrences[1].start_date == date(2026, 9, 30)
+
+
+def test_recurring_event_does_not_evaluate_an_out_of_range_year():
+    first = date(2026, 9, 1)
+    item = series(first, "yearly", interval=9999)
+    assert starts(item, first, date(2026, 9, 30)) == [first]
