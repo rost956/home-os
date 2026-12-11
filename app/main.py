@@ -44,7 +44,7 @@ from sqlalchemy import and_, asc, desc, func, or_, select, update
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, contains_eager, selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .auth import get_current_user, get_current_user_optional, hash_password, verify_password
@@ -6315,6 +6315,22 @@ def notifications_unread(
     return {"unread_total": total, "threads": items}
 
 
+def accessible_menu_items(db: Session, user: User, start_date: date, end_date: date) -> list[MenuItem]:
+    """A saved meal may reference a recipe whose owner has since revoked sharing."""
+    return list(db.scalars(
+        select(MenuItem)
+        .join(MenuItem.recipe)
+        .options(contains_eager(MenuItem.recipe))
+        .where(
+            MenuItem.owner_id == user.id,
+            recipe_access_clause(user.id),
+            MenuItem.plan_date >= datetime.combine(start_date, time.min),
+            MenuItem.plan_date <= datetime.combine(end_date, time.max),
+        )
+        .order_by(MenuItem.plan_date, MenuItem.meal_name, MenuItem.id)
+    ))
+
+
 @app.get("/menu")
 def menu_page(
     request: Request,
@@ -6332,17 +6348,7 @@ def menu_page(
         .where(recipe_access_clause(user.id))
         .order_by(Recipe.title)
     ).all()
-    items = db.scalars(
-        select(MenuItem)
-        .options(selectinload(MenuItem.recipe))
-        .join(Recipe, MenuItem.recipe_id == Recipe.id)
-        .where(
-            MenuItem.owner_id == user.id,
-            MenuItem.plan_date >= datetime.combine(start_date, time.min),
-            MenuItem.plan_date <= datetime.combine(end_date, time.max),
-        )
-        .order_by(MenuItem.plan_date, MenuItem.meal_name, MenuItem.id)
-    ).all()
+    items = accessible_menu_items(db, user, start_date, end_date)
 
     by_day: dict[date, list[MenuItem]] = defaultdict(list)
     for item in items:
@@ -7185,16 +7191,7 @@ def today_page(
     db: Session = Depends(get_db),
 ):
     today = msk_today()
-    menu_items = db.scalars(
-        select(MenuItem)
-        .options(selectinload(MenuItem.recipe))
-        .where(
-            MenuItem.owner_id == user.id,
-            MenuItem.plan_date >= datetime.combine(today, time.min),
-            MenuItem.plan_date <= datetime.combine(today, time.max),
-        )
-        .order_by(MenuItem.meal_name, MenuItem.id)
-    ).all()
+    menu_items = accessible_menu_items(db, user, today, today)
     day_start, day_end = msk_day_utc_bounds(today)
     today_expenses = db.scalars(
         select(ExpenseItem)
@@ -7556,17 +7553,11 @@ def menu_to_shopping(
     selected_date = parse_date(from_date, msk_today()) or msk_today()
     start_date = week_start_for(selected_date)
     end_date = start_date + timedelta(days=6)
-    items = db.scalars(
-        select(MenuItem)
-        .options(selectinload(MenuItem.recipe))
-        .where(MenuItem.owner_id == user.id, MenuItem.plan_date >= datetime.combine(start_date, time.min), MenuItem.plan_date <= datetime.combine(end_date, time.max))
-    ).all()
+    items = accessible_menu_items(db, user, start_date, end_date)
     shopping_list = ShoppingList(owner_id=user.id, title=f"Покупки на меню {start_date.strftime('%d.%m')}–{end_date.strftime('%d.%m')}")
     db.add(shopping_list)
     db.flush()
     for menu_item in items:
-        if not menu_item.recipe:
-            continue
         for item in ingredients_to_shopping_items(menu_item.recipe.ingredients, None, db, user):
             db.add(ShoppingItem(shopping_list_id=shopping_list.id, title=str(item["title"]), amount=item.get("amount"), department=str(item["department"])))
     db.commit()

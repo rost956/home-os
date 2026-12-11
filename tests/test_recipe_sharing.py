@@ -173,3 +173,38 @@ def test_recipe_collection_share_is_unique_and_owner_controlled(
         f"/recipes/share/{share.id}/delete", follow_redirects=False
     ).status_code == 404
     assert db.get(RecipeCollectionShare, share.id) is not None
+
+
+def test_revoking_access_hides_planned_meals_and_excludes_their_ingredients(client, db, make_user, login):
+    from app.timezone import today_msk
+
+    owner = make_user("meal-owner")
+    reader = make_user("meal-reader")
+    shared = add_recipe(db, owner, "Семейная запеканка")
+    personal = add_recipe(db, reader, "Овсяная каша")
+    share = RecipeCollectionShare(owner_id=owner.id, user_id=reader.id)
+    db.add(share)
+    db.commit()
+    login(reader.username)
+    for recipe in (shared, personal):
+        response = client.post(
+            "/menu",
+            data={"plan_date": today_msk().isoformat(), "meal_name": "Завтрак", "recipe_id": recipe.id},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+    assert shared.title in client.get("/menu").text
+    login(owner.username)
+    assert client.post(f"/recipes/share/{share.id}/delete", follow_redirects=False).status_code == 303
+    shared.ingredients = "Новый ингредиент"
+    db.commit()
+
+    login(reader.username)
+    for path in ("/menu", "/today"):
+        response = client.get(path)
+        assert personal.title in response.text
+        assert shared.title not in response.text
+    assert client.post("/menu/shopping", follow_redirects=False).status_code == 303
+    purchases = db.query(ShoppingList).one()
+    assert {item.title for item in purchases.items} == {"Вода", "Соль"}
+    assert db.query(MenuItem).count() == 2
