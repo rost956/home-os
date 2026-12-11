@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import MenuItem, Recipe, RecipeCookingTimer, User
+from app.timezone import to_msk
 
 from ..errors import AIResponseValidationError
 
@@ -181,9 +182,8 @@ def _recipe_tags(raw_tags: str | None) -> list[str]:
     return [tag.strip() for tag in (raw_tags or "").replace(";", ",").split(",") if tag.strip()][:20]
 
 
-def _ingredients_preview(ingredients: str) -> str:
-    normalized = " ".join(ingredients.split())
-    return normalized[:600]
+def excerpt(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _last_cooked_by_recipe(db: Session, user_id: int, recipe_ids: list[int]) -> tuple[dict[int, datetime], bool]:
@@ -206,39 +206,32 @@ def _candidate(recipe: Recipe, last_cooked_at: datetime | None) -> RecipeCandida
     return RecipeCandidate(
         recipe_id=recipe.id,
         title=recipe.title,
-        ingredients_preview=_ingredients_preview(recipe.ingredients),
+        ingredients_preview=excerpt(" ".join(recipe.ingredients.split()), 600),
         cook_time_minutes=recipe.cook_time_minutes,
         cost=recipe.cost,
         servings=recipe.servings,
         tags=_recipe_tags(recipe.tags),
         is_favorite=recipe.is_favorite,
-        last_cooked_at=last_cooked_at,
+        last_cooked_at=to_msk(last_cooked_at),
     )
+
+
+def _contains(column, text: str):
+    # The Russian parser normalizes ё to е. Apply the same normalization to saved text.
+    normalized = text.lower().replace("ё", "е")
+    return func.replace(func.lower(column), "ё", "е").contains(normalized, autoescape=True)
 
 
 def _recipe_query(user: User, arguments: RecipeSearchArguments):
     statement = select(Recipe).where(Recipe.owner_id == user.id)
-    if arguments.query:
-        pattern = f"%{arguments.query}%"
-        statement = statement.where(
-            or_(Recipe.title.ilike(pattern), Recipe.ingredients.ilike(pattern), Recipe.tags.ilike(pattern))
-        )
-    if arguments.ingredient:
-        pattern = f"%{arguments.ingredient}%"
-        statement = statement.where(
-            or_(Recipe.title.ilike(pattern), Recipe.ingredients.ilike(pattern), Recipe.tags.ilike(pattern))
-        )
-    for ingredient in arguments.include_ingredients:
-        pattern = f"%{ingredient}%"
-        statement = statement.where(
-            or_(Recipe.title.ilike(pattern), Recipe.ingredients.ilike(pattern), Recipe.tags.ilike(pattern))
-        )
-    if arguments.exclude_ingredient:
-        pattern = f"%{arguments.exclude_ingredient}%"
-        statement = statement.where(~Recipe.ingredients.ilike(pattern))
-    for ingredient in arguments.exclude_ingredients:
-        pattern = f"%{ingredient}%"
-        statement = statement.where(~Recipe.ingredients.ilike(pattern))
+    for term in (arguments.query, arguments.ingredient, *arguments.include_ingredients):
+        if term:
+            statement = statement.where(
+                or_(_contains(Recipe.title, term), _contains(Recipe.ingredients, term), _contains(Recipe.tags, term))
+            )
+    for ingredient in (arguments.exclude_ingredient, *arguments.exclude_ingredients):
+        if ingredient:
+            statement = statement.where(~_contains(Recipe.ingredients, ingredient))
     if arguments.max_cook_time is not None:
         statement = statement.where(Recipe.cook_time_minutes.is_not(None), Recipe.cook_time_minutes <= arguments.max_cook_time)
     if arguments.max_cost is not None:
@@ -246,7 +239,7 @@ def _recipe_query(user: User, arguments: RecipeSearchArguments):
     if arguments.min_servings is not None:
         statement = statement.where(Recipe.servings.is_not(None), Recipe.servings >= arguments.min_servings)
     for tag in arguments.tags:
-        statement = statement.where(Recipe.tags.ilike(f"%{tag}%"))
+        statement = statement.where(_contains(Recipe.tags, tag))
     return statement
 
 
@@ -293,6 +286,8 @@ def execute_recipe_tool(db: Session, user: User, call: RecipeToolCall, *, today:
 
     if call.tool == RecipeToolName.DETAILS:
         assert isinstance(arguments, RecipeDetailsArguments)
+        if arguments.recipe_id > 2**63 - 1:
+            return RecipeDetailsResult(tool=RecipeToolName.DETAILS, data=RecipeDetailsData(found=False))
         recipe = db.scalar(
             select(Recipe).where(Recipe.id == arguments.recipe_id, Recipe.owner_id == user.id)
         )
@@ -304,8 +299,8 @@ def execute_recipe_tool(db: Session, user: User, call: RecipeToolCall, *, today:
             data=RecipeDetailsData(
                 found=True,
                 recipe=_candidate(recipe, cooked_by_recipe.get(recipe.id)),
-                ingredients=recipe.ingredients,
-                steps=recipe.steps,
+                ingredients=excerpt(recipe.ingredients, 20_000),
+                steps=excerpt(recipe.steps, 20_000),
                 source_url=recipe.source_url,
             ),
         )

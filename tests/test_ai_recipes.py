@@ -118,6 +118,15 @@ def test_russian_recipe_search_and_exclusions_ignore_case(db, make_user):
     assert [item.recipe_id for item in result.data.candidates] == [wanted.id]
 
 
+def test_recipe_search_normalizes_yo_and_treats_wildcards_literally(db, make_user):
+    user = make_user("recipe-yo")
+    add_recipe(db, user, "Салат", "Свёкла, сметана 15%")
+    add_recipe(db, user, "Пюре", "Свекла, 15 грамм масла")
+    call = RecipeToolCall(tool=RecipeToolName.SEARCH, arguments={"ingredient": "свекл", "query": "15%"})
+
+    assert recipe_titles(execute_recipe_tool(db, user, call, today=TODAY)) == ["Салат"]
+
+
 def test_multiple_include_and_exclude_constraints_are_applied_by_owner_scoped_query(db, make_user):
     user = make_user("recipe-multiple-constraints")
     wanted = add_recipe(db, user, "Wanted", "картошка, грибы, зелень")
@@ -173,6 +182,33 @@ def test_explicit_accessible_recipe_id_uses_owner_scoped_details(client, db, mak
     assert response.json()["result"]["data"]["recipe"]["recipe_id"] == 12
     assert len(fake.requests) == 1
     assert db.query(AIAction).count() == 0
+
+
+def test_large_recipe_uses_bounded_context_without_source_url(client, db, make_user, login):
+    user = make_user("recipe-long")
+    recipe = add_recipe(db, user, "Овощной суп", "морковь, " * 2_000)
+    recipe.steps = json.dumps([{"text": "нарезать " * 500}] * 10, ensure_ascii=False)
+    recipe.source_url = "https://example.com/private"
+    enable_recipes(db, user)
+    login(user.username)
+    fake = FakeAIClient(responses=[answer("Овощной суп", [recipe.id])])
+
+    response = ask_with_fake(client, fake, f"Покажи рецепт номер {recipe.id}")
+
+    assert response.status_code == 200
+    assert sum(len(message.content) for message in fake.requests[0].messages) <= 6_000
+    context = fake.requests[0].messages[1].content
+    assert "нарезать" in context and "морковь" in context and "…" in context
+    assert "https://" not in context
+    db.refresh(recipe)
+    assert len(recipe.steps) > 20_000
+
+
+def test_out_of_range_recipe_id_cannot_overflow_sqlite(db, make_user):
+    user = make_user("recipe-id-bounds")
+    call = select_deterministic_recipe_tool("Покажи рецепт номер 1000000000000000000000")
+
+    assert execute_recipe_tool(db, user, call, today=TODAY).data.found is False
 
 
 def test_partial_recipe_parse_reaches_llm_with_fixed_negative_constraint(client, db, make_user, login):
@@ -294,7 +330,23 @@ def test_model_cannot_reveal_nonexistent_or_other_owner_recipe(client, db, make_
 
     assert response.status_code == 200
     assert response.json()["result"]["data"] == {"found": False, "recipe": None, "ingredients": None, "steps": None, "source_url": None}
-    assert "Bob secret" not in fake.requests[1].messages[1].content
+    assert len(fake.requests) == 1
+    assert "Bob secret" not in response.text
+    assert response.json()["recipe_ids"] == []
+
+
+def test_empty_shortlist_cannot_produce_invented_recommendations(client, db, make_user, login):
+    user = make_user("recipe-none")
+    enable_recipes(db, user)
+    login(user.username)
+    fake = FakeAIClient(responses=[answer("Несуществующее блюдо")])
+
+    response = ask_with_fake(client, fake, "Что приготовить завтра?")
+
+    assert response.status_code == 200
+    assert response.json()["recipe_ids"] == []
+    assert "Несуществующее блюдо" not in response.text
+    assert fake.requests == []
 
 
 def test_model_cannot_recommend_a_recipe_id_outside_the_tool_result(client, db, make_user, login):
@@ -373,3 +425,4 @@ def test_cooking_timer_history_is_used_without_claiming_menu_is_cooking_history(
 
     assert result.data.cooking_history_available is True
     assert recipe_titles(result) == ["Older", "Newer"]
+    assert result.data.candidates[0].last_cooked_at.isoformat() == "2026-08-01T03:00:00+03:00"
