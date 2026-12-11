@@ -411,20 +411,29 @@ def test_trip_history_and_detail_have_no_overflow_at_mobile_or_desktop(
     )
     login(owner.username)
     pages = [client.get("/vehicles/trips").text, client.get(f"/vehicles/trips/{trip.id}").text]
-    stylesheet = client.get("/static/style.css?v=81").text
+
+    def inline_stylesheet(match):
+        stylesheet = client.get(match.group(1))
+        assert stylesheet.status_code == 200
+        return f"<style>{stylesheet.text}</style>"
+
     pages = [
         re.sub(
-            r'<link rel="stylesheet" href="/static/style\.css\?v=81">',
-            f"<style>{stylesheet}</style>",
+            r'<link rel="stylesheet" href="(/static/[^"]+\.css(?:\?[^"]*)?)">',
+            inline_stylesheet,
             re.sub(r'<(?:link|script)[^>]+(?:leaflet|unpkg)[^>]*>(?:</script>)?', "", html),
         )
         for html in pages
     ]
+    assert all('<link rel="stylesheet" href="/static/' not in html and "<style>" in html for html in pages)
     errors: list[str] = []
-    try:
-        with sync_api.sync_playwright() as playwright:
+    with sync_api.sync_playwright() as playwright:
+        try:
             browser = playwright.chromium.launch()
-            for width in (390, 1440):
+        except sync_api.Error as exc:  # pragma: no cover - depends on local browser assets
+            pytest.skip(f"Playwright Chromium unavailable: {exc}")
+        try:
+            for width in (320, 390, 768, 1440):
                 for html in pages:
                     page = browser.new_page(viewport={"width": width, "height": 900})
                     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -434,7 +443,6 @@ def test_trip_history_and_detail_have_no_overflow_at_mobile_or_desktop(
                     )
                     assert page.locator(".vehicle-trip-status").count() >= 1
                     page.close()
+        finally:
             browser.close()
-    except sync_api.Error as exc:  # pragma: no cover - depends on local browser assets
-        pytest.skip(f"Playwright Chromium unavailable: {exc}")
     assert errors == []
