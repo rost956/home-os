@@ -60,6 +60,7 @@ from .models import (
     ExpenseLimit,
     ExpenseList,
     ExpenseListShare,
+    ExpenseMerchantRule,
     FuelDeliveryEvent,
     FuelForecast,
     FuelNotification,
@@ -2408,6 +2409,7 @@ def unlink_wishlist_expenses(db: Session, expense_item_ids: list[int]) -> None:
 def prepare_expense_list_delete(db: Session, expense_list: ExpenseList) -> None:
     item_ids = [item.id for category in expense_list.categories for item in category.items]
     unlink_wishlist_expenses(db, item_ids)
+    db.execute(sql_delete(ExpenseMerchantRule).where(ExpenseMerchantRule.expense_list_id == expense_list.id))
     db.execute(sql_delete(RecurringExpense).where(RecurringExpense.expense_list_id == expense_list.id))
 
 
@@ -5656,6 +5658,7 @@ def expense_category_delete(
         raise HTTPException(status_code=404, detail="Категория не найдена")
     expense_list = require_expense_access(db, category.expense_list_id, user, write=True)
     unlink_wishlist_expenses(db, [item.id for item in category.items])
+    db.execute(sql_delete(ExpenseMerchantRule).where(ExpenseMerchantRule.category_id == category.id))
     db.delete(category)
     db.commit()
     return redirect(f"/expenses/lists/{expense_list.id}")

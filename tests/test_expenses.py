@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from app.models import ExpenseCategory, ExpenseItem, ExpenseList, ExpenseListShare, WishlistItem
+import pytest
+
+from app.models import ExpenseCategory, ExpenseItem, ExpenseList, ExpenseListShare, ExpenseMerchantRule, WishlistItem
 
 
 def test_expense_crud_and_analytics_flags(client, db, make_user, login):
@@ -112,3 +114,29 @@ def test_deleting_expense_unlinks_wishlist(client, db, make_user, login):
     assert response.status_code == 303
     db.refresh(wish)
     assert wish.expense_item_id is None
+
+
+@pytest.mark.parametrize("remove_list", [True, False])
+def test_deleting_expense_target_removes_only_its_merchant_rules(client, db, make_user, login, remove_list):
+    owner = make_user("owner")
+    editor = make_user("editor")
+    for name in ("Оставить", "Удалить"):
+        book = ExpenseList(owner_id=owner.id, title=name)
+        category = ExpenseCategory(expense_list=book, name="Еда")
+        db.add(category)
+        db.flush()
+        for actor in (owner, editor):
+            db.add(ExpenseMerchantRule(
+                owner_id=actor.id, expense_list_id=book.id, category_id=category.id, merchant_key="магазин"
+            ))
+    db.commit()
+    login(owner.username)
+    category_id = category.id
+    target = f"lists/{book.id}" if remove_list else f"categories/{category.id}"
+    response = client.post(f"/expenses/{target}/delete", follow_redirects=False)
+    assert response.status_code == 303
+    assert db.query(ExpenseList).count() == (1 if remove_list else 2)
+    assert db.query(ExpenseCategory).count() == 1
+    remaining = db.query(ExpenseMerchantRule).all()
+    assert len(remaining) == 2
+    assert all(rule.category_id != category_id for rule in remaining)
