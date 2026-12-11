@@ -243,8 +243,17 @@ def _recipe_query(user: User, arguments: RecipeSearchArguments):
     return statement
 
 
-def _search_data(db: Session, user: User, arguments: RecipeSearchArguments, *, sort_by: str = "relevance") -> RecipeSearchData:
+def _search_data(
+    db: Session,
+    user: User,
+    arguments: RecipeSearchArguments,
+    *,
+    sort_by: str = "relevance",
+    excluded_ids: set[int] | None = None,
+) -> RecipeSearchData:
     statement = _recipe_query(user, arguments)
+    if excluded_ids:
+        statement = statement.where(Recipe.id.not_in(excluded_ids))
     if sort_by == "cost":
         statement = statement.order_by(Recipe.cost.is_(None), Recipe.cost.asc(), Recipe.title.asc())
     elif sort_by == "time":
@@ -269,7 +278,14 @@ def _search_data(db: Session, user: User, arguments: RecipeSearchArguments, *, s
     )
 
 
-def execute_recipe_tool(db: Session, user: User, call: RecipeToolCall, *, today: date) -> RecipeToolResult:
+def execute_recipe_tool(
+    db: Session,
+    user: User,
+    call: RecipeToolCall,
+    *,
+    today: date,
+    excluded_ids: set[int] | None = None,
+) -> RecipeToolResult:
     """Run one owner-scoped, read-only recipe tool for the authenticated user."""
     arguments = _validated_arguments(call)
 
@@ -281,7 +297,7 @@ def execute_recipe_tool(db: Session, user: User, call: RecipeToolCall, *, today:
         assert isinstance(arguments, RecipeRecommendationArguments)
         return RecipeRecommendationResult(
             tool=RecipeToolName.RECOMMEND,
-            data=_search_data(db, user, arguments, sort_by=arguments.sort_by),
+            data=_search_data(db, user, arguments, sort_by=arguments.sort_by, excluded_ids=excluded_ids),
         )
 
     if call.tool == RecipeToolName.DETAILS:

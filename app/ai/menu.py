@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -31,6 +31,7 @@ from .types import AIActionType
 
 MAX_MENU_DAYS = 14
 MAX_MENU_CANDIDATES = 8
+MAX_MENU_CONFLICTS = 28  # ApplyMenuActionPayload.conflict_item_ids
 
 
 class MenuProposalRequest(BaseModel):
@@ -72,7 +73,7 @@ class MenuProposalResponse(BaseModel):
     starts_on: date
     ends_on: date
     entries: list[MenuActionEntry] = Field(max_length=MAX_MENU_DAYS)
-    conflicts: list[MenuConflictData] = Field(max_length=MAX_MENU_DAYS)
+    conflicts: list[MenuConflictData] = Field(max_length=MAX_MENU_CONFLICTS)
     candidate_count: int = Field(ge=0, le=MAX_MENU_CANDIDATES)
 
 
@@ -100,16 +101,23 @@ def _next_weekday(after: date, weekday: int) -> date:
 
 def menu_planning_window(question: str, *, today: date) -> MenuPlanningWindow:
     normalized = question.casefold().replace("ё", "е")
-    starts_on = today + timedelta(days=1)
+    if re.search(r"\b(?:вчера|позавчера|yesterday)\b", normalized):
+        raise MenuProposalError("Выберите сегодняшний день или будущую дату.")
+    relative_dates = tuple(
+        today + timedelta(days=offset)
+        for offset, pattern in enumerate((r"\b(?:сегодня|today)\b", r"\b(?:завтра|tomorrow)\b", r"\bпослезавтра\b"))
+        if re.search(pattern, normalized)
+    )
+    starts_on = relative_dates[0] if relative_dates else today + timedelta(days=1)
     duration_match = re.search(
-        r"\b(?P<count>\d{1,2}|один|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|"
-        r"одиннадцать|двенадцать|тринадцать|четырнадцать)\s+дн(?:я|ей)?\b",
+        r"\b(?P<count>\d+|один|одна|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|"
+        r"одиннадцать|двенадцать|тринадцать|четырнадцать)\s+(?:день|дня|дней)\b",
         normalized,
     )
-    if duration_match:
+    if duration_match and not re.search(r"\bпоследн\w*\s+$", normalized[:duration_match.start()]):
         duration = parse_bounded_cardinal(duration_match.group("count"), maximum=MAX_MENU_DAYS)
         if duration is None:
-            raise MenuProposalError(f"Menu period must contain between 1 and {MAX_MENU_DAYS} days")
+            raise MenuProposalError(f"Выберите период от 1 до {MAX_MENU_DAYS} дней.")
         return MenuPlanningWindow(starts_on=starts_on, ends_on=starts_on + timedelta(days=duration - 1))
     if re.search(r"\bследующ\w*\s+недел", normalized):
         starts_on = _next_weekday(today, 0)
@@ -124,10 +132,10 @@ def menu_planning_window(question: str, *, today: date) -> MenuPlanningWindow:
     try:
         explicit_date = parse_future_russian_day_expression(question, today=today)
     except ValueError as exc:
-        raise MenuProposalError("Menu date is invalid") from exc
+        raise MenuProposalError("Проверьте дату меню.") from exc
     if explicit_date is not None:
-        if explicit_date.value <= today:
-            raise MenuProposalError("Menu date must be in the future")
+        if explicit_date.value < today:
+            raise MenuProposalError("Выберите сегодняшний день или будущую дату.")
         return MenuPlanningWindow(starts_on=explicit_date.value, ends_on=explicit_date.value)
     weekday_patterns = (
         (0, r"\bпонедельник\w*\b"),
@@ -148,8 +156,8 @@ def menu_planning_window(question: str, *, today: date) -> MenuPlanningWindow:
         return MenuPlanningWindow(starts_on=dates[0], ends_on=dates[-1], requested_dates=dates)
     if re.search(r"\bнедел(?:я|ю|и)\b", normalized):
         return MenuPlanningWindow(starts_on=starts_on, ends_on=starts_on + timedelta(days=6))
-    if "завтра" in normalized or "tomorrow" in normalized:
-        return MenuPlanningWindow(starts_on=starts_on, ends_on=starts_on)
+    if relative_dates:
+        return MenuPlanningWindow(starts_on=starts_on, ends_on=relative_dates[-1], requested_dates=relative_dates)
     return MenuPlanningWindow(starts_on=starts_on, ends_on=starts_on)
 
 
@@ -197,25 +205,23 @@ def _candidate_arguments(question: str) -> RecipeRecommendationArguments:
         arguments["sort_by"] = "cost"
     elif "быстр" in normalized or "час" in normalized or "мин" in normalized:
         arguments["sort_by"] = "time"
-    return RecipeRecommendationArguments.model_validate(arguments)
+    try:
+        return RecipeRecommendationArguments.model_validate(arguments)
+    except ValidationError as exc:
+        raise MenuProposalError("Проверьте время приготовления, стоимость и количество порций.") from exc
 
 
 def _candidate_shortlist(db: Session, user: User, question: str, window: MenuPlanningWindow) -> list[RecipeCandidate]:
     arguments = _candidate_arguments(question)
+    excluded = _recent_recipe_ids(db, user, before=window.starts_on, days=_recent_exclusion_days(question))
     result = execute_recipe_tool(
         db,
         user,
         RecipeToolCall(tool=RecipeToolName.RECOMMEND, arguments=arguments.model_dump(mode="json")),
         today=window.starts_on,
+        excluded_ids=excluded,
     )
-    candidates = list(result.data.candidates)
-    excluded = _recent_recipe_ids(
-        db,
-        user,
-        before=window.starts_on,
-        days=_recent_exclusion_days(question),
-    )
-    return [candidate for candidate in candidates if candidate.recipe_id not in excluded][:MAX_MENU_CANDIDATES]
+    return result.data.candidates
 
 
 def _selection_request(question: str, window: MenuPlanningWindow, candidates: list[RecipeCandidate]) -> AICompletionRequest:
@@ -235,13 +241,14 @@ def _selection_request(question: str, window: MenuPlanningWindow, candidates: li
             {
                 "role": "system",
                 "content": (
-                    "Create a menu proposal only. Do not create, edit, delete, or apply menu items. "
+                    "Create a menu proposal only. Use Russian for meal names, notes and rationale. "
+                    "Do not create, edit, delete, or apply menu items. "
                     "Use only recipe_id values from the supplied shortlist. Return one entry for each selected date, "
                     "with plan_date, meal_name, recipe_id, optional note, and optional rationale. "
                     "preprocessing.fixed_candidate_filters are already enforced server-side; use unresolved_text only "
                     "to choose among the shortlist and never reverse an exclusion into a preference. "
                     "Do not invent recipes, IDs, prices, history, or unavailable dates. "
-                    'Return strict JSON: {"entries":[{"plan_date":"YYYY-MM-DD","meal_name":"Dinner","recipe_id":1,"note":null,"rationale":null}]}.'
+                    'Return strict JSON: {"entries":[{"plan_date":"YYYY-MM-DD","meal_name":"Ужин","recipe_id":1}]}.'
                 ),
             },
             {
@@ -323,15 +330,17 @@ async def create_menu_proposal(
     window = menu_planning_window(question, today=today or today_msk())
     candidates = _candidate_shortlist(db, user, question, window)
     if not candidates:
-        raise MenuProposalError("No saved recipes match the requested menu constraints")
+        raise MenuProposalError("Среди ваших рецептов нет подходящих для этого меню. Попробуйте изменить условия.")
     selection = await client.complete_json(_selection_request(question, window, candidates), MenuProposalSelection)
     entries = _validated_entries(selection, candidates, window)
     payload = ApplyMenuActionPayload(entries=entries)
     conflicts = menu_conflicts(db, user, payload)
+    if len(conflicts) > MAX_MENU_CONFLICTS:
+        raise MenuProposalError("В выбранные дни уже много блюд. Попробуйте сократить период.")
     payload = payload.model_copy(update={"conflict_item_ids": [conflict.item_id for conflict in conflicts]})
-    preview = f"Menu proposal: {len(entries)} item(s), {window.starts_on.isoformat()} to {window.ends_on.isoformat()}."
+    preview = f"Блюд в предложении — {len(entries)}. Дата начала — {window.starts_on:%d.%m.%Y}."
     if conflicts:
-        preview += " Existing menu entries in the same slots will be kept; confirmation adds the proposed entries alongside them."
+        preview += " Уже запланированные блюда останутся в меню."
     action = create_pending_action(
         db,
         owner_id=user.id,

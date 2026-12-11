@@ -152,7 +152,7 @@ def parse_future_russian_day_expression(text: str, *, today: date) -> ParsedRuss
             value = date(year, month, day)
         except ValueError as exc:
             raise ValueError("invalid day-of-month") from exc
-        if match.group("year") is None and value <= today:
+        if match.group("year") is None and value < today:
             value = date(year + 1, month, day)
         return ParsedRussianDate(value=value, span=match.span(), source="day_month")
     return None

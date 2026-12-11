@@ -58,7 +58,7 @@ class RecipeParseCoverage:
 
 _CONSTRAINT_BOUNDARY = (
     r"(?=\s+без\b|\s+(?:до|максимум|не\s+больше|не\s+дороже)\b|"
-    r"\s+на\s+\d|\s+(?:минут\w*|час\w*)\b|[,;.!?]|$)"
+    r"\s+(?:на|сегодня|завтра|послезавтра|минут\w*|час\w*)\b|[,;.!?]|$)"
 )
 
 
@@ -129,7 +129,7 @@ def analyze_recipe_text(question: str) -> RecipeParseCoverage:
         arguments["exclude_ingredients"] = exclusions
 
     inclusion_match = re.search(
-        rf"\b(?:с|из)\s+(?P<values>[а-яa-z][а-яa-z -]{{0,80}}?){_CONSTRAINT_BOUNDARY}",
+        rf"\b(?:с|из)\s+(?!(?:сегодня|завтра|послезавтра)\b)(?P<values>[а-яa-z][а-яa-z -]{{0,80}}?){_CONSTRAINT_BOUNDARY}",
         normalized,
     )
     if inclusion_match:
@@ -150,11 +150,10 @@ def analyze_recipe_text(question: str) -> RecipeParseCoverage:
     if hours_match and "max_cook_time" not in arguments:
         arguments["max_cook_time"] = int(hours_match.group(1)) * 60
         spans.append(hours_match.span())
-    if "max_cook_time" not in arguments and re.search(r"не\s+больше\s+час", normalized):
+    hour_limit = re.search(r"\b(?:до|не\s+больше)\s+часа?\b", normalized)
+    if hour_limit and "max_cook_time" not in arguments:
         arguments["max_cook_time"] = 60
-        match = re.search(r"не\s+больше\s+час", normalized)
-        assert match is not None
-        spans.append(match.span())
+        spans.append(hour_limit.span())
     cost_match = re.search(r"(?:до|максимум|не\s+дороже)\s*(\d{1,6}(?:[.,]\d{1,2})?)\s*(?:₽|руб)", normalized)
     if cost_match:
         arguments["max_cost"] = Decimal(cost_match.group(1).replace(",", "."))

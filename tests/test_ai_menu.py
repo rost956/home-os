@@ -146,10 +146,78 @@ def test_menu_weekend_weekdays_and_explicit_date_windows():
     assert explicit.dates == (date(2026, 9, 12),)
 
 
-@pytest.mark.parametrize("question", ["Меню на 15 дней", "Меню на 31 февраля", "Меню на 12 сентября 2025"])
+@pytest.mark.parametrize(
+    "question",
+    ["Меню на 15 дней", "Меню на 100 дней", "Меню на 31 февраля", "Меню на 12 сентября 2025", "Блюда на вчера"],
+)
 def test_invalid_or_past_menu_window_is_rejected_instead_of_defaulting_to_one_day(question: str):
     with pytest.raises(MenuProposalError):
         menu_planning_window(question, today=TODAY)
+
+
+def test_menu_respects_relative_dates_and_ignores_lookback_for_duration():
+    today = date(2026, 12, 31)
+    assert menu_planning_window("Ужин на сегодня", today=today).dates == (today,)
+    assert menu_planning_window("Ужин на 31 декабря", today=today).dates == (today,)
+    assert menu_planning_window("Ужин на 1 января", today=today).dates == (date(2027, 1, 1),)
+    assert menu_planning_window("На послезавтра", today=today).dates == (date(2027, 1, 2),)
+    assert menu_planning_window("На сегодня и завтра", today=today).dates == (today, date(2027, 1, 1))
+    assert menu_planning_window("На два дня с послезавтра", today=today).dates == (date(2027, 1, 2), date(2027, 1, 3))
+    assert len(menu_planning_window("На неделю без повторов последних 2 дней", today=today).dates) == 7
+    assert _candidate_arguments("На два дня с послезавтра").ingredient is None
+
+
+@pytest.mark.parametrize("question", ["Меню на 0 порций", "Ужин до 25 часов"])
+def test_invalid_menu_filter_reports_input_error(client, db, make_user, login, question):
+    user = make_user("menu-limit")
+    enable_menu(db, user)
+    login(user.username)
+    fake = FakeAIClient()
+
+    response = ask_with_fake(client, fake, question)
+
+    assert response.status_code == 422
+    assert "Проверьте" in response.json()["detail"]
+    assert fake.requests == []
+    assert db.query(AIAction).count() == 0
+
+
+def test_recent_recipes_are_excluded_before_shortlist_limit(client, db, make_user, login, monkeypatch):
+    user = make_user("menu-skip-recent")
+    available = add_recipe(db, user, "Доступное", "рис")
+    for index in range(8):
+        recent = add_recipe(db, user, f"Недавнее {index}", "рис")
+        db.add(MenuItem(owner_id=user.id, recipe_id=recent.id, plan_date=datetime(2026, 9, 6), meal_name="Ужин"))
+    enable_menu(db, user)
+    monkeypatch.setattr("app.ai.menu.today_msk", lambda: TODAY)
+    login(user.username)
+    fake = FakeAIClient(responses=[selection([{"plan_date": "2026-09-07", "recipe_id": available.id}])])
+
+    response = ask_with_fake(client, fake, "Меню на завтра без повторов последних 2 дней")
+
+    assert response.status_code == 200
+    assert response.json()["candidate_count"] == 1
+    assert "Недавнее" not in fake.requests[0].messages[1].content
+
+
+@pytest.mark.parametrize(("count", "status_code"), [(15, 200), (29, 422)])
+def test_many_existing_menu_entries_cannot_create_an_invalid_draft(
+    client, db, make_user, login, monkeypatch, count, status_code
+):
+    user = make_user("menu-conflict-count")
+    recipe = add_recipe(db, user, "Плов", "рис")
+    for _ in range(count):
+        db.add(MenuItem(owner_id=user.id, recipe_id=recipe.id, plan_date=datetime(2026, 9, 7), meal_name="Ужин"))
+    enable_menu(db, user)
+    monkeypatch.setattr("app.ai.menu.today_msk", lambda: TODAY)
+    login(user.username)
+    fake = FakeAIClient(responses=[selection([{"plan_date": "2026-09-07", "recipe_id": recipe.id}])])
+
+    response = ask_with_fake(client, fake, "Меню на завтра")
+
+    assert response.status_code == status_code
+    assert db.query(AIAction).count() == (1 if status_code == 200 else 0)
+    assert db.query(MenuItem).count() == count
 
 
 def test_menu_previous_week_no_repeat_phrase_excludes_recent_recipe(client, db, make_user, login, monkeypatch):
@@ -222,9 +290,12 @@ def test_week_proposal_rejects_missing_day(client, db, make_user, login, monkeyp
     ("question", "recipe_kwargs"),
     [
         ("Не больше часа готовки", {"cook_time": 90}),
+        ("Недорого, до часа", {"cook_time": 90}),
         ("Недорого до 200 руб", {"cost": "250"}),
         ("На 4 порции", {"servings": "2"}),
         ("Без рыбы", {"ingredients": "рыба, картофель"}),
+        ("Без рыбы на следующую неделю", {"ingredients": "Рыба, картофель"}),
+        ("Без рыбы и лука завтра", {"ingredients": "Лук, картофель"}),
     ],
 )
 def test_menu_deterministic_filters_produce_empty_shortlist(client, db, make_user, login, monkeypatch, question, recipe_kwargs):
