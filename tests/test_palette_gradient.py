@@ -40,6 +40,7 @@ def test_configured_gradient_survives_when_actions_are_solid(client, make_user, 
     assert response.status_code == 303
     html = client.get("/expenses/analytics").text
     assert "--ui-gradient:linear-gradient(135deg,#ffff00,#00ff00);--accent-background:var(--primary)" in html
+    assert "--primary-foreground" not in html.split("<html", 1)[1].split(">", 1)[0]
 
 
 def test_gradient_validation_and_reset(client, db, make_user, login):

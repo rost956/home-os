@@ -131,8 +131,9 @@ def gradient_css_variables(gradient: dict[str, str | int | bool]) -> str:
     start, end, angle = gradient["gradient_start_color"], gradient["gradient_end_color"], gradient["gradient_angle"]
     foreground = contrast_text_color(str(start)) if contrast_text_color(str(start)) == contrast_text_color(str(end)) else "#ffffff"
     configured = f"linear-gradient({angle}deg,{start},{end})"
-    accent = "var(--ui-gradient)" if gradient.get("gradient_enabled") else "var(--primary)"
-    return f"--ui-gradient:{configured};--accent-background:{accent};--primary-foreground:{foreground}"
+    if not gradient.get("gradient_enabled"):
+        return f"--ui-gradient:{configured};--accent-background:var(--primary)"
+    return f"--ui-gradient:{configured};--accent-background:var(--ui-gradient);--primary-foreground:{foreground}"
 
 
 def validate_gradient(enabled: bool, start: str, end: str, angle: str) -> tuple[dict[str, str | int | bool], str | None]:
