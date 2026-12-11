@@ -39,7 +39,6 @@ from fastapi import (
 )
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
-from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import and_, asc, desc, func, or_, select, update
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import inspect as sa_inspect
@@ -173,6 +172,7 @@ from .services.fuel_trip import (
     planned_search_distances,
     select_recommended_stops,
 )
+from .services.image_previews import jpeg_preview
 from .services.planner import (
     calendar_occurrences,
     format_planner_date_range,
@@ -1879,23 +1879,10 @@ def ensure_moment_thumbnail(photo_path: str) -> Path:
     source = (MOMENT_MEDIA_DIR / source_name).resolve()
     if source.parent != MOMENT_MEDIA_DIR.resolve() or not source.is_file():
         raise FileNotFoundError(source_name)
-    target = moment_thumbnail_path(photo_path)
-    if target.is_file():
-        return target
-    MOMENT_THUMB_DIR.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    try:
-        with Image.open(source) as image:
-            image = ImageOps.exif_transpose(image)
-            image.thumbnail(MOMENT_THUMB_SIZE)
-            if image.mode not in {"RGB", "L"}:
-                image = image.convert("RGB")
-            image.save(temporary, format="JPEG", quality=82, optimize=True)
-        temporary.replace(target)
-    except (OSError, UnidentifiedImageError):
-        temporary.unlink(missing_ok=True)
-        raise
-    return target
+    thumbnail = jpeg_preview(source, moment_thumbnail_path(photo_path), MOMENT_THUMB_SIZE)
+    if thumbnail is None:
+        raise FileNotFoundError(source_name)
+    return thumbnail
 
 
 def delete_moment_photo(photo_path: str | None) -> None:
@@ -2553,7 +2540,7 @@ def moment_thumbnail_media(filename: str, user: User = Depends(get_current_user)
         raise HTTPException(status_code=404, detail="Файл не найден")
     try:
         path = ensure_moment_thumbnail(expected_path)
-    except (FileNotFoundError, OSError, UnidentifiedImageError):
+    except OSError:
         raise HTTPException(status_code=404, detail="Файл не найден") from None
     return FileResponse(path, media_type="image/jpeg")
 

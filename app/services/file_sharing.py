@@ -6,18 +6,17 @@ import os
 import re
 import secrets
 import shutil
-import warnings
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Iterable
 
 from fastapi import UploadFile
-from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.models import TemporaryFileTransfer, TemporarySharedFile
+from app.services.image_previews import can_preview, jpeg_preview
 
 logger = logging.getLogger("home_service.file_sharing")
 COPY_CHUNK_SIZE = 1024 * 1024
@@ -132,37 +131,18 @@ def preview_path(root: Path, transfer_id: int, storage_key: str) -> Path:
 def is_previewable_image(root: Path, shared_file: TemporarySharedFile) -> bool:
     """Decode-validate an image; filename and client MIME never determine previewability."""
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(storage_path(root, shared_file.transfer_id, shared_file.storage_key)) as image:
-                image.verify()
-        return True
-    except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError):
+        source = storage_path(root, shared_file.transfer_id, shared_file.storage_key)
+    except ValueError:
         return False
+    return can_preview(source)
 
 
 def ensure_image_preview(root: Path, shared_file: TemporarySharedFile) -> Path | None:
     if not is_previewable_image(root, shared_file):
         return None
+    source = storage_path(root, shared_file.transfer_id, shared_file.storage_key)
     target = preview_path(root, shared_file.transfer_id, shared_file.storage_key)
-    if target.is_file():
-        return target
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(storage_path(root, shared_file.transfer_id, shared_file.storage_key)) as image:
-                image = ImageOps.exif_transpose(image)
-                image.thumbnail(PREVIEW_SIZE)
-                if image.mode not in {"RGB", "L"}:
-                    image = image.convert("RGB")
-                image.save(temporary, format="JPEG", quality=82, optimize=True)
-        os.replace(temporary, target)
-    except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError):
-        temporary.unlink(missing_ok=True)
-        return None
-    return target
+    return jpeg_preview(source, target, PREVIEW_SIZE)
 
 
 def existing_transfer_size(db: Session, transfer_id: int) -> int:

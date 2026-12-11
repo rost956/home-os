@@ -384,3 +384,18 @@ def test_public_preview_enforces_token_expiry_paths_cleanup_and_https_share_url(
     client.post("/logout")
     assert client.get(f"/share/{expired.public_token}/files/{expired.files[0].id}/preview").status_code == 410
     assert str(SHARED_FILES_DIR) not in client.get(f"/share/{expired.public_token}/files/{expired.files[0].id}/preview").text
+
+
+def test_excessive_image_dimensions_disable_only_preview(client, db, make_user, login, monkeypatch):
+    owner = make_user("large-photo")
+    login(owner.username)
+    jpeg = image_payload("JPEG")
+    assert create_transfer(client, files=upload_payload("photo.jpg", jpeg)).status_code == 303
+    transfer = db.query(TemporaryFileTransfer).one()
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1_000_000)
+    share = f"/share/{transfer.public_token}"
+    path = f"{share}/files/{transfer.files[0].id}"
+    page = client.get(share)
+    assert page.status_code == 200 and f"{path}/preview" not in page.text
+    assert client.get(f"{path}/preview").status_code == 404
+    assert client.get(f"{path}/download").content == jpeg

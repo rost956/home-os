@@ -124,3 +124,15 @@ def test_calendar_uses_scoped_compact_cell_and_mobile_contract(client, db, make_
     assert ".moments-calendar-thumb { min-height: 38px; aspect-ratio: 1 / 1;" in css
     assert ".moments-calendar-thumb { display: block;" in css and "object-fit: cover;" in css
     assert ".moment-photo img { width: 100%; height: auto;" in css and "object-fit: contain;" in css
+
+
+def test_oversized_photo_skips_thumbnail_and_preserves_original(client, db, make_user, login, monkeypatch):
+    owner = make_user("large-moment")
+    login(owner.username)
+    filename = "oversized-photo.jpg"
+    original = image_bytes()
+    (MOMENT_MEDIA_DIR / filename).write_bytes(original)
+    moment = add_moment(db, owner, day=date(2026, 10, 1), title="Фото", photo_name=filename)
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1_000_000)
+    assert client.get(f"/media/moments/thumb/{filename}").status_code == 404
+    assert client.get(f"/moments/{moment.id}/photo/download").content == original
