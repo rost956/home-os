@@ -41,3 +41,8 @@
     .assistant-actions a { flex: 1 1 140px; justify-content: center; padding: 6px; font-size: 13px; }
     #dialogue > div { padding: 10px; max-width: 96%; }
 }
+.assistant-totals { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 14px; }
+.assistant-totals strong { color: var(--muted); font-size: 13px; }
+.assistant-totals div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; margin-top: 4px; }
+.assistant-totals b { font-variant-numeric: tabular-nums; }
+.assistant-answer.form-error { color: var(--danger); }

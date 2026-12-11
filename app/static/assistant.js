@@ -53,6 +53,38 @@
         dialogue.append(element);
         return element;
     }
+    function addSources(reply, data) {
+        const source = data.result?.data;
+        if (!source) return;
+        if (data.tool === 'get_finance_summary') {
+            const totals = document.createElement('div');
+            totals.className = 'assistant-totals';
+            const date = value => value.split('-').reverse().join('.');
+            const first = date(source.period.start);
+            const last = date(source.period.actual_end);
+            const heading = document.createElement('strong');
+            heading.textContent = 'Home OS · ' + (first === last ? first : first + ' — ' + last);
+            totals.append(heading);
+            const currency = new Intl.NumberFormat('ru-RU', {style: 'currency', currency: 'RUB', minimumFractionDigits: 0});
+            for (const [key, label] of [['income', 'Доходы'], ['expenses', 'Траты'], ['balance', 'Баланс']]) {
+                const row = document.createElement('div');
+                const value = document.createElement('b');
+                value.textContent = currency.format(source[key]);
+                row.append(label, value);
+                totals.append(row);
+            }
+            reply.append(totals);
+        }
+        const recipes = source.candidates || source.entries || (source.recipe ? [source.recipe] : []);
+        for (const id of data.recipe_ids || []) {
+            const matched = recipes.find(recipe => recipe.recipe_id === id);
+            if (!matched || !Number.isSafeInteger(id) || id <= 0) continue;
+            const link = document.createElement('a');
+            link.href = '/recipes/' + id;
+            link.textContent = matched.title + ' →';
+            reply.append(link);
+        }
+    }
     modes.addEventListener('change', reset);
     clear.addEventListener('click', reset);
     field.addEventListener('input', () => field.setCustomValidity(''));
@@ -103,13 +135,7 @@
             const data = await response.json();
             reply.textContent = data.answer + (data.truncated ? '\n\nОтвет достиг ограничения длины.' : '');
             if (mode === 'general') previous = {question, answer: data.answer.slice(0, 2800)};
-            for (const id of data.recipe_ids || []) {
-                if (!Number.isSafeInteger(id) || id <= 0) continue;
-                const link = document.createElement('a');
-                link.href = '/recipes/' + id;
-                link.textContent = 'Открыть рецепт №' + id;
-                reply.append(link);
-            }
+            addSources(reply, data);
         } catch (error) {
             asked.remove();
             field.value = question;

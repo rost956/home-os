@@ -76,3 +76,67 @@ def test_llama_slot_shared_and_released_after_cancellation():
         assert (await second.complete(request)).content == "done"
 
     asyncio.run(exercise())
+
+
+def test_mobile_assistant_renders_only_text_and_verified_sources(client, make_user, login, backend):
+    from playwright.sync_api import Error, sync_playwright
+
+    login(make_user("phone-user").username)
+    client.post("/ai/settings", data={"enabled": "1", "allow_finance": "1", "allow_recipes": "1"})
+    html = client.get("/ai").text
+    responses = {
+        "finance": {
+            "answer": "<script>danger()</script>",
+            "tool": "get_finance_summary",
+            "result": {"data": {
+                "period": {"start": "2026-12-01", "actual_end": "2026-12-11"},
+                "income": "1200.00", "expenses": "285.10", "balance": "914.90",
+            }},
+        },
+        "recipes": {
+            "answer": "Попробуйте суп",
+            "recipe_ids": [7, 23],
+            "result": {"data": {"candidates": [{"recipe_id": 7, "title": "Суп из чечевицы"}]}},
+        },
+    }
+    with sync_playwright() as manager:
+        try:
+            browser = manager.chromium.launch()
+        except Error as exc:
+            pytest.skip(f"Playwright Chromium unavailable: {exc}")
+        try:
+            page = browser.new_page(viewport={"width": 320, "height": 740})
+            page.set_default_timeout(4000)
+
+            def serve(route):
+                path = httpx.URL(route.request.url).path
+                if path == "/ai":
+                    route.fulfill(content_type="text/html; charset=utf-8", body=html)
+                elif path.startswith("/static/"):
+                    asset = client.get(path)
+                    route.fulfill(content_type=asset.headers["content-type"], body=asset.content)
+                elif path.startswith("/api/ai/"):
+                    route.fulfill(json=responses[path.split("/")[3]])
+                else:
+                    route.fulfill(json={})
+
+            page.route("**/*", serve)
+            page.goto("http://home.test/ai")
+            page.locator("#suggestions button").first.click()
+            page.locator("#askAssistant button[type=submit]").click()
+            page.wait_for_selector(".assistant-totals")
+            assert "285,1" in page.locator(".assistant-totals").inner_text()
+            assert "11.12.2026" in page.locator(".assistant-totals").inner_text()
+            assert "<script>" in page.locator(".assistant-answer").inner_text()
+            assert page.locator("#dialogue script").count() == 0
+            page.locator('input[value="recipes"]').click()
+            assert not page.locator(".assistant-totals").count()
+            page.locator("#suggestions button").first.click()
+            page.locator("#askAssistant button[type=submit]").click()
+            page.wait_for_selector("#dialogue a")
+            assert page.locator("#dialogue a").count() == 1
+            assert page.locator("#dialogue a").get_attribute("href") == "/recipes/7"
+            assert "Суп из чечевицы" in page.locator("#dialogue a").inner_text()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        finally:
+            browser.close()
