@@ -104,7 +104,7 @@ from .models import (
 )
 from .routers.system import router as system_router
 from .services.ai_module import can_manage_ai, module_enabled
-from .services.backups import create_backup_zip, sqlite_database_path
+from .services.backups import create_backup_zip, managed_backups, sqlite_database_path
 from .services.exports import build_expenses_csv, build_expenses_xlsx
 from .services.file_sharing import (
     FileShareValidationError,
@@ -939,12 +939,32 @@ def on_startup() -> None:
     Base.metadata.create_all(bind=engine)
     ensure_runtime_schema()
     if settings.background_jobs_enabled:
-        auto_daily_backup()
-        with SessionLocal() as db:
-            for startup_user in db.scalars(select(User)).all():
-                apply_due_recurring_expenses(db, startup_user)
         if not any(thread.name == "timer-reminders" for thread in threading.enumerate()):
             threading.Thread(target=timer_reminder_loop, name="timer-reminders", daemon=True).start()
+
+
+def run_recurring_expenses() -> None:
+    with SessionLocal() as db:
+        users = db.scalars(
+            select(User).where(User.id.in_(select(RecurringExpense.owner_id).where(RecurringExpense.is_active.is_(True))))
+        ).all()
+        for user in users:
+            try:
+                apply_due_recurring_expenses(db, user)
+            except Exception as exc:
+                db.rollback()
+                logger.warning("Recurring expenses failed: %s", type(exc).__name__)
+
+
+async def daily_maintenance_scheduler() -> None:
+    """Check at startup and hourly so neither job depends on a server restart."""
+    while True:
+        for job in (auto_daily_backup, run_recurring_expenses):
+            try:
+                await asyncio.to_thread(job)
+            except Exception as exc:
+                logger.warning("Scheduled job %s failed: %s", job.__name__, type(exc).__name__)
+        await asyncio.sleep(3600)
 
 
 def run_planner_push_cycle() -> None:
@@ -1068,6 +1088,7 @@ async def app_lifespan(_app):
     push_task = None
     file_cleanup_task = None
     fuel_task = None
+    maintenance_task = None
     if settings.background_jobs_enabled and settings.push_enabled:
         keys = ensure_vapid_keys()
         if webpush is None:
@@ -1079,8 +1100,8 @@ async def app_lifespan(_app):
     if settings.background_jobs_enabled:
         await asyncio.to_thread(run_file_share_cleanup)
         file_cleanup_task = asyncio.create_task(file_share_cleanup_scheduler(), name="file-share-cleanup-scheduler")
-    if settings.background_jobs_enabled:
         fuel_task = asyncio.create_task(fuel_poll_scheduler(), name="fuel-poll-scheduler")
+        maintenance_task = asyncio.create_task(daily_maintenance_scheduler(), name="daily-maintenance")
     try:
         yield
     finally:
@@ -1097,6 +1118,10 @@ async def app_lifespan(_app):
             fuel_task.cancel()
             with suppress(asyncio.CancelledError):
                 await fuel_task
+        if maintenance_task is not None:
+            maintenance_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await maintenance_task
 
 
 app.router.lifespan_context = app_lifespan
@@ -2235,16 +2260,13 @@ def generate_backup_zip() -> Path:
 
 
 def auto_daily_backup() -> None:
-    try:
-        db_path = sqlite_database_path(engine)
-        if db_path is None or not db_path.exists():
-            return
-        latest = max(BACKUP_DIR.glob("backup_*.zip"), key=lambda p: p.stat().st_mtime, default=None)
-        if latest and datetime.now().timestamp() - latest.stat().st_mtime < 23 * 60 * 60:
-            return
-        generate_backup_zip()
-    except (FileNotFoundError, OSError):
-        pass
+    db_path = sqlite_database_path(engine)
+    if db_path is None or not db_path.exists():
+        return
+    backups = managed_backups(BACKUP_DIR)
+    if backups and datetime.now().timestamp() - backups[0].stat().st_mtime < 24 * 60 * 60:
+        return
+    generate_backup_zip()
 
 
 def apply_due_recurring_expenses(db: Session, user: User, today: date | None = None) -> int:
@@ -8287,17 +8309,15 @@ def backup_download(user: User = Depends(get_current_user)):
 def backup_file_download(filename: str, user: User = Depends(get_current_user)):
     if not is_backup_admin(user):
         raise HTTPException(status_code=403, detail="Полный бэкап доступен только владельцу сервиса")
-    if not re.fullmatch(r"backup_\d{8}_\d{6}(?:_[0-9a-f]{6})?\.zip", filename):
-        raise HTTPException(status_code=404, detail="Backup not found")
-    path = BACKUP_DIR / filename
-    if not path.is_file():
+    path = next((archive for archive in managed_backups(BACKUP_DIR) if archive.name == filename), None)
+    if path is None:
         raise HTTPException(status_code=404, detail="Backup not found")
     return FileResponse(path, media_type="application/zip", filename=path.name)
 
 
 @app.get("/backup")
 def backup_page(request: Request, user: User = Depends(get_current_user)):
-    backups = sorted(BACKUP_DIR.glob("backup_*.zip"), reverse=True)[:10]
+    backups = managed_backups(BACKUP_DIR)[:10] if is_backup_admin(user) else []
     return render(request, "backup.html", {"user": user, "backups": backups, "can_download_backup": is_backup_admin(user)})
 
 
@@ -8338,7 +8358,7 @@ def import_data_json(
             "backup.html",
             {
                 "user": user,
-                "backups": sorted(BACKUP_DIR.glob("backup_*.zip"), reverse=True)[:10],
+                "backups": managed_backups(BACKUP_DIR)[:10] if is_backup_admin(user) else [],
                 "can_download_backup": is_backup_admin(user),
                 "error": "JSON не читается",
             },

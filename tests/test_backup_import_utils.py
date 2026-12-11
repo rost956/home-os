@@ -90,3 +90,54 @@ def test_export_requires_authentication(client):
     response = client.get("/export/data.json", follow_redirects=False)
     assert response.status_code == 303
     assert response.headers["location"] == "/login"
+
+
+def test_background_maintenance_retries_after_backup_failure_and_runs_payments(monkeypatch):
+    import asyncio
+
+    import app.main as main
+
+    calls = []
+
+    def backup():
+        calls.append("backup")
+        if len(calls) == 1:
+            raise OSError
+
+    async def next_hour(delay):
+        assert delay == 3600
+        if len(calls) == 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(main, "auto_daily_backup", backup)
+    monkeypatch.setattr(main, "run_recurring_expenses", lambda: calls.append("expenses"))
+    monkeypatch.setattr(main.asyncio, "sleep", next_hour)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main.daily_maintenance_scheduler())
+    assert calls == ["backup", "expenses"] * 2
+
+
+def test_daily_backup_keeps_latest_archives_without_rotating_unrelated_files(make_user, monkeypatch, tmp_path):
+    import os
+
+    import app.main as main
+    from app.services.backups import managed_backups
+
+    make_user("daily")
+    monkeypatch.setattr(main, "BACKUP_DIR", tmp_path)
+    monkeypatch.setattr(main, "BACKUP_RETENTION_COUNT", 2)
+    manual = tmp_path / "backup_family.zip"
+    manual.write_bytes(b"manual")
+    for index in range(2):
+        previous = tmp_path / f"backup_20260101_12000{index}.zip"
+        previous.write_bytes(b"archive")
+        os.utime(previous, (index, index))
+    main.auto_daily_backup()
+    archives = managed_backups(tmp_path)
+    assert len(archives) == 2
+    assert archives[1] == previous
+    with zipfile.ZipFile(archives[0]) as payload:
+        assert "data/app.db" in payload.namelist()
+    main.auto_daily_backup()
+    assert managed_backups(tmp_path) == archives
+    assert manual.read_bytes() == b"manual"

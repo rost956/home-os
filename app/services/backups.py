@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import threading
 import uuid
@@ -11,6 +12,16 @@ from pathlib import Path
 from sqlalchemy.engine import Engine
 
 _backup_lock = threading.Lock()
+
+
+def managed_backups(backup_dir: Path, prefix: str = "backup") -> list[Path]:
+    """Only rotate files named by create_backup_zip, never other archives."""
+    pattern = re.compile(re.escape(prefix) + r"_\d{8}_\d{6}(?:_[0-9a-f]{6})?\.zip")
+    paths = (
+        path for path in backup_dir.glob("*.zip")
+        if pattern.fullmatch(path.name) and not path.is_symlink() and path.is_file()
+    )
+    return sorted(paths, key=lambda path: path.stat().st_mtime_ns, reverse=True)
 
 
 def sqlite_database_path(engine: Engine) -> Path | None:
@@ -80,7 +91,7 @@ def create_backup_zip(
             temporary_db.unlink(missing_ok=True)
             temporary_zip.unlink(missing_ok=True)
 
-        backups = sorted(backup_dir.glob(f"{prefix}_*.zip"), key=lambda path: path.stat().st_mtime, reverse=True)
-        for stale in backups[max(1, retention):]:
+        backups = [path for path in managed_backups(backup_dir, prefix) if path != target]
+        for stale in backups[max(0, retention - 1):]:
             stale.unlink(missing_ok=True)
         return target
