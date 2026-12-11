@@ -69,6 +69,7 @@ def test_compose_maps_host_gateway_without_publishing_llama_port():
 
     assert '"host.docker.internal:host-gateway"' in compose
     assert "AI_READ_TIMEOUT_SECONDS: ${AI_READ_TIMEOUT_SECONDS:-120}" in compose
+    assert "HOME_AI_ADMIN_USER_ID: ${HOME_AI_ADMIN_USER_ID:-0}" in compose
     assert "8081:8081" not in compose
     assert "llama" not in caddy.lower()
 
