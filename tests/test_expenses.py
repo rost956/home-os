@@ -140,3 +140,39 @@ def test_deleting_expense_target_removes_only_its_merchant_rules(client, db, mak
     remaining = db.query(ExpenseMerchantRule).all()
     assert len(remaining) == 2
     assert all(rule.category_id != category_id for rule in remaining)
+
+
+def test_wishlist_transfer_and_undo_are_idempotent(client, db, make_user, login):
+    owner = make_user("owner")
+    book = ExpenseList(owner_id=owner.id, title="Дом")
+    wish = WishlistItem(owner_id=owner.id, title="Игрушка", status="saving", price=Decimal("210"))
+    db.add_all([book, wish])
+    db.commit()
+    login(owner.username)
+    for _ in range(2):
+        response = client.post(
+            f"/wishlist/{wish.id}/to-expense", data={"expense_list_id": book.id}, follow_redirects=False
+        )
+        assert response.status_code == 303
+    db.refresh(wish)
+    assert wish.expense_item_id == db.query(ExpenseItem).one().id
+    assert (wish.status, wish.is_done) == ("bought", True)
+
+    for _ in range(2):
+        assert client.post(f"/wishlist/{wish.id}/undo-expense", follow_redirects=False).status_code == 303
+    db.refresh(wish)
+    assert (wish.status, wish.is_done) == ("saving", False)
+    assert wish.expense_item_id is None
+    assert db.query(ExpenseItem).count() == 0
+
+
+def test_wishlist_status_and_done_flag_stay_in_sync(client, db, make_user, login):
+    make_user("buyer")
+    login("buyer")
+    client.post("/wishlist", data={"title": "Книга", "status": "bought"}, follow_redirects=False)
+    wish = db.query(WishlistItem).one()
+    assert wish.is_done
+    for done, status in [(False, "want"), (True, "bought")]:
+        client.post(f"/wishlist/{wish.id}/toggle", follow_redirects=False)
+        db.refresh(wish)
+        assert (wish.status, wish.is_done) == (status, done)

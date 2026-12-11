@@ -6472,6 +6472,7 @@ def wishlist_add(
             price=optional_nonnegative_money(price, "Цена"),
             priority=priority if priority in {"low", "medium", "high"} else "medium",
             status=status_value if status_value in {"want", "saving", "bought", "paused", "declined"} else "want",
+            is_done=status_value == "bought",
             goal_amount=optional_nonnegative_money(goal_amount, "Цель"),
             saved_amount=optional_nonnegative_money(saved_amount, "Накоплено"),
             note=clean_optional_text(note, 4000),
@@ -6538,7 +6539,8 @@ def wishlist_toggle(
     item = db.get(WishlistItem, item_id)
     if not item or item.owner_id != user.id:
         raise HTTPException(status_code=404, detail="Хотелка не найдена")
-    item.is_done = not item.is_done
+    item.is_done = not (item.is_done or item.status == "bought")
+    item.status = "bought" if item.is_done else "want"
     db.commit()
     return redirect("/wishlist")
 
@@ -6583,19 +6585,29 @@ def wishlist_to_expense(
     item = db.get(WishlistItem, item_id)
     if not item or item.owner_id != user.id:
         raise HTTPException(status_code=404, detail="Хотелка не найдена")
-    amount = item.price or item.goal_amount
-    if amount is None:
+    amount = item.price if item.price is not None else item.goal_amount
+    if item.expense_item_id is not None or amount is None or amount <= 0:
         return redirect("/wishlist")
     expense_list = require_expense_access(db, expense_list_id, user, write=True)
     category = find_or_create_expense_category(db, expense_list, "Хотелки")
     expense_item = ExpenseItem(category_id=category.id, title=item.title, amount=amount)
     db.add(expense_item)
     db.flush()
-    item.expense_prev_status = item.status
-    item.expense_prev_is_done = item.is_done
-    item.expense_item_id = expense_item.id
-    item.status = "bought"
-    item.is_done = True
+    # A second tab may have already linked another expense while we were saving.
+    linked = db.execute(
+        update(WishlistItem)
+        .where(WishlistItem.id == item.id, WishlistItem.owner_id == user.id, WishlistItem.expense_item_id.is_(None))
+        .values(
+            expense_prev_status=WishlistItem.status,
+            expense_prev_is_done=WishlistItem.is_done,
+            expense_item_id=expense_item.id,
+            status="bought",
+            is_done=True,
+        )
+    )
+    if not linked.rowcount:
+        db.rollback()
+        return redirect("/wishlist")
     db.commit()
     return redirect("/wishlist")
 
@@ -6609,15 +6621,16 @@ def wishlist_undo_expense(
     item = db.get(WishlistItem, item_id)
     if not item or item.owner_id != user.id:
         raise HTTPException(status_code=404, detail="Хотелка не найдена")
-    if item.expense_item_id:
-        expense_item = db.get(ExpenseItem, item.expense_item_id)
-        if expense_item:
-            # Проверка доступа через связанный список трат. Если список уже удалён, просто очищаем связь.
-            try:
-                require_expense_access(db, expense_item.category.expense_list_id, user, write=True)
-                db.delete(expense_item)
-            except HTTPException:
-                pass
+    if item.expense_item_id is None:
+        return redirect("/wishlist")
+    expense_item = db.get(ExpenseItem, item.expense_item_id)
+    if expense_item:
+        # Если доступ отозван, только очищаем связь со списком трат.
+        try:
+            require_expense_access(db, expense_item.category.expense_list_id, user, write=True)
+            db.delete(expense_item)
+        except HTTPException:
+            pass
     item.status = item.expense_prev_status or "want"
     item.is_done = bool(item.expense_prev_is_done) if item.expense_prev_is_done is not None else False
     item.expense_item_id = None
@@ -8362,6 +8375,7 @@ def import_data_json(
                     price=optional_nonnegative_money(None if raw_wish.get("price") is None else str(raw_wish.get("price")), "Цена"),
                     priority=priority if priority in WISHLIST_PRIORITY_LABELS else "medium",
                     status=status_value if status_value in WISHLIST_STATUS_LABELS else "want",
+                    is_done=status_value == "bought",
                     goal_amount=optional_nonnegative_money(None if raw_wish.get("goal_amount") is None else str(raw_wish.get("goal_amount")), "Цель"),
                     saved_amount=optional_nonnegative_money(None if raw_wish.get("saved_amount") is None else str(raw_wish.get("saved_amount")), "Накоплено"),
                     note=clean_optional_text(raw_wish.get("note"), 4000),
