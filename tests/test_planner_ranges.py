@@ -177,3 +177,25 @@ def test_planner_links_to_neighbor_month_and_displays_actual_occurrence(client, 
     assert "/planner?month=2026-08&day=2026-08-31" in page.text
     assert "01.09.2026 — 02.09.2026" in page.text
     assert 'name="scheduled_for" type="date" value="2026-08-01"' in page.text
+
+
+def test_validation_keeps_entered_planner_fields_for_creation_and_rescheduling(client, db, make_user, login):
+    owner = make_user("planner")
+    event = PlannerItem(owner_id=owner.id, title="Старое название", scheduled_for=date(2026, 9, 1))
+    db.add(event)
+    db.commit()
+    login(owner.username)
+    data = {
+        "title": "Важная встреча", "scheduled_for": "2026-10-02", "end_date": "2026-10-01",
+        "recurrence_frequency": "weekly", "recurrence_interval": "3", "recurrence_until": "2026-12-31",
+        "description": "Позвать друзей", "start_time": "11:00", "color": "#128734",
+    }
+    for path in ("/planner", f"/planner/{event.id}/update"):
+        response = client.post(path, data=data)
+        assert response.status_code == 200
+        form = response.text.split(f'method="post" action="{path}"', 1)[1].split("</form>", 1)[0]
+        assert 'value="Важная встреча"' in form and "Позвать друзей" in form
+        assert 'value="2026-10-02"' in form and 'value="2026-10-01"' in form
+        assert 'value="weekly" selected' in form and 'value="3"' in form and 'value="2026-12-31"' in form
+        assert 'value="11:00"' in form and 'value="#128734"' in form
+    assert db.query(PlannerItem).one().title == "Старое название"

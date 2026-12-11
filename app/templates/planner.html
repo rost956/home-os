@@ -26,20 +26,20 @@
 </fieldset>
 {% endmacro %}
 {% macro recurrence_summary(frequency, interval, until) %}
-    {% set every = interval or 1 %}
+    {% set every = interval|int or 1 %}
     {% if not frequency %}Не повторяется
     {% elif frequency == 'daily' %}{{ 'Каждый день' if every == 1 else 'Каждые ' ~ every ~ ' дня' }}
     {% elif frequency == 'weekly' %}{{ 'Каждую неделю' if every == 1 else 'Каждые ' ~ every ~ ' недели' }}
     {% elif frequency == 'monthly' %}{{ 'Каждый месяц' if every == 1 else 'Каждые ' ~ every ~ ' месяца' }}
     {% elif frequency == 'yearly' %}{{ 'Каждый год' if every == 1 else 'Каждые ' ~ every ~ ' года' }}
-    {% endif %}{% if until %} · до {{ until.strftime('%d.%m.%Y') }}{% endif %}
+    {% endif %}{% if until %} · до {{ until if until is string else until.strftime('%d.%m.%Y') }}{% endif %}
 {% endmacro %}
 {% macro recurrence_fields(frequency, interval, until) %}
 <details class="planner-recurrence">
     <summary><span>Повторение</span><b>{{ recurrence_summary(frequency, interval, until) }}</b></summary>
     <div class="planner-recurrence-fields">
         <div class="form-row two-cols"><label>Как часто<select name="recurrence_frequency"><option value="" {% if not frequency %}selected{% endif %}>Не повторять</option><option value="daily" {% if frequency == 'daily' %}selected{% endif %}>Каждый день</option><option value="weekly" {% if frequency == 'weekly' %}selected{% endif %}>Каждую неделю</option><option value="monthly" {% if frequency == 'monthly' %}selected{% endif %}>Каждый месяц</option><option value="yearly" {% if frequency == 'yearly' %}selected{% endif %}>Каждый год</option></select></label><label>Интервал<input name="recurrence_interval" type="number" min="1" value="{{ interval or 1 }}"></label></div>
-        <label>Повторять до<input name="recurrence_until" type="date" value="{{ until.isoformat() if until else '' }}"></label>
+        <label>Повторять до<input name="recurrence_until" type="date" value="{{ until or '' }}"></label>
     </div>
 </details>
 {% endmacro %}
@@ -114,18 +114,20 @@
                         {% if item.start_time %}<span class="subline">{{ item.start_time }}{% if item.end_time %}–{{ item.end_time }}{% endif %}</span>{% else %}<span class="subline">На весь день</span>{% endif %}
                         {% if item.reminders %}<div class="planner-reminder-summary">{% for reminder in item.reminders %}<span>{{ reminder|planner_reminder_label }}</span>{% endfor %}</div>{% endif %}
                         {% if item.description %}<p>{{ item.description|linkify }}</p>{% endif %}
-                        <details class="planner-edit">
+                        {% set edit = planner_edit_forms.get(item.id) %}
+                        {% set form = edit or item %}
+                        <details class="planner-edit"{% if edit %} open{% endif %}>
                             <summary>Изменить</summary>
-                            {% set edit = planner_edit_forms.get(item.id) %}
+                            {% if edit %}<div class="notice error" role="alert">{{ planner_validation_error }}</div>{% endif %}
                             <form method="post" action="/planner/{{ item.id }}/update" class="form compact-form planner-form" data-planner-date-form data-planner-edit-id="{{ item.id }}">
-                                <label>Название<input name="title" value="{{ item.title }}" maxlength="180" required></label>
-                                {{ recurrence_fields(item.recurrence_frequency, item.recurrence_interval, item.recurrence_until) }}
-                                <div class="form-row two-cols"><label>Дата начала<input name="scheduled_for" type="date" value="{{ item.scheduled_for.isoformat() }}" required></label><label>Дата окончания<input name="end_date" type="date" value="{{ edit.end_date if edit else (item.end_date or item.scheduled_for).isoformat() }}" required data-planner-end></label></div>
-                                <div class="form-row two-cols"><label>Начало<input name="start_time" type="time" value="{{ item.start_time or '' }}"></label><label>Конец<input name="end_time" type="time" value="{{ item.end_time or '' }}"></label></div>
-                                {{ reminder_fields(edit.reminders if edit and edit.reminders is defined else item.reminders) }}
-                                {{ color_field(item.color) }}
-                                <label>Заметка<textarea name="description" rows="3">{{ item.description or '' }}</textarea></label>
-                                <label class="check-row compact-check"><input type="checkbox" name="is_done" value="1" {% if item.is_done %}checked{% endif %}><span>Выполнено</span></label>
+                                <label>Название<input name="title" value="{{ form.title }}" maxlength="180" required></label>
+                                {{ recurrence_fields(form.recurrence_frequency, form.recurrence_interval, form.recurrence_until) }}
+                                <div class="form-row two-cols"><label>Дата начала<input name="scheduled_for" type="date" value="{{ form.scheduled_for }}" required></label><label>Дата окончания<input name="end_date" type="date" value="{{ edit.end_date if edit else (item.end_date or item.scheduled_for).isoformat() }}" required data-planner-end></label></div>
+                                <div class="form-row two-cols"><label>Начало<input name="start_time" type="time" value="{{ form.start_time or '' }}"></label><label>Конец<input name="end_time" type="time" value="{{ form.end_time or '' }}"></label></div>
+                                {{ reminder_fields(form.reminders) }}
+                                {{ color_field(form.color) }}
+                                <label>Заметка<textarea name="description" rows="3">{{ form.description or '' }}</textarea></label>
+                                <label class="check-row compact-check"><input type="checkbox" name="is_done" value="1" {% if form.is_done %}checked{% endif %}><span>Выполнено</span></label>
                                 <button class="btn" type="submit">Сохранить</button>
                             </form>
                             <form method="post" action="/planner/{{ item.id }}/delete" onsubmit="return confirm('Удалить это событие?')"><button class="btn danger full" type="submit">Удалить</button></form>
@@ -140,15 +142,15 @@
 
         <details class="card action-panel planner-create" open>
             <summary><svg class="icon"><use href="#i-plus"></use></svg> Добавить событие</summary>
-            {% if planner_validation_error %}<div class="notice error" role="alert">{{ planner_validation_error }}</div>{% endif %}
+            {% if planner_validation_error and not planner_edit_forms %}<div class="notice error" role="alert">{{ planner_validation_error }}</div>{% endif %}
             <form method="post" action="/planner" class="form planner-form" data-planner-date-form data-planner-create>
-                <label>Название<input name="title" maxlength="180" required placeholder="Например, прогулка или врач"></label>
-                {{ recurrence_fields('', 1, none) }}
+                <label>Название<input name="title" maxlength="180" required placeholder="Например, прогулка или врач" value="{{ planner_create_form.title }}"></label>
+                {{ recurrence_fields(planner_create_form.recurrence_frequency, planner_create_form.recurrence_interval|default(1), planner_create_form.recurrence_until) }}
                 <div class="form-row two-cols"><label>Дата начала<input name="scheduled_for" type="date" value="{{ selected_day.isoformat() }}" required></label><label>Дата окончания<input name="end_date" type="date" value="{{ planner_create_form.end_date }}" required data-planner-end></label></div>
-                <div class="form-row two-cols"><label>Начало<input name="start_time" type="time"></label><label>Конец<input name="end_time" type="time"></label></div>
+                <div class="form-row two-cols"><label>Начало<input name="start_time" type="time" value="{{ planner_create_form.start_time }}"></label><label>Конец<input name="end_time" type="time" value="{{ planner_create_form.end_time }}"></label></div>
                 {{ reminder_fields(planner_create_form.reminders) }}
-                {{ color_field('#2563eb') }}
-                <label>Заметка<textarea name="description" rows="3" placeholder="Необязательно"></textarea></label>
+                {{ color_field(planner_create_form.color) }}
+                <label>Заметка<textarea name="description" rows="3" placeholder="Необязательно">{{ planner_create_form.description }}</textarea></label>
                 <button class="btn" type="submit"><svg class="icon"><use href="#i-plus"></use></svg> Добавить</button>
             </form>
         </details>
@@ -172,20 +174,13 @@
 document.querySelectorAll('[data-planner-date-form]').forEach((form) => {
     const start = form.querySelector('[name="scheduled_for"]');
     const end = form.querySelector('[data-planner-end]');
-    let endChanged = false;
+    let endChanged = !!end.value && end.value !== start.value;
     end.addEventListener('change', () => { endChanged = true; });
     start.addEventListener('change', () => {
         if (!endChanged) end.value = start.value;
         end.min = start.value;
     });
     end.min = start.value;
-    const values = form.dataset.plannerCreate
-        ? {{ planner_create_form|tojson }}
-        : {{ planner_edit_forms|tojson }}[form.dataset.plannerEditId];
-    if (values) ['title', 'scheduled_for', 'start_time', 'end_time', 'description', 'color'].forEach((name) => {
-        const field = form.querySelector(`[name="${name}"]`);
-        if (field) field.value = values[name] || '';
-    });
     const reminderList = form.querySelector('[data-reminder-list]');
     const reminderTemplate = form.querySelector('[data-reminder-template]');
     form.querySelector('[data-add-reminder]').addEventListener('click', () => {

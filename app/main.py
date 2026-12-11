@@ -7153,6 +7153,8 @@ def planner_create(
         return render_planner_page(
             request, user, db, item_day.strftime("%Y-%m"), item_day.isoformat(),
             create_form={"title": title, "scheduled_for": scheduled_for, "end_date": end_date,
+                         "recurrence_frequency": recurrence_frequency, "recurrence_interval": recurrence_interval,
+                         "recurrence_until": recurrence_until,
                          "start_time": start_time, "end_time": end_time, "description": description, "color": color,
                          "reminders": [{"offset_value": value, "offset_unit": unit} for value, unit in zip(reminder_offset_value, reminder_offset_unit)]},
             validation_error=str(exc),
@@ -7214,8 +7216,10 @@ def planner_update(
         reminder_configs = parse_reminder_configs(reminder_offset_value, reminder_offset_unit)
     except ValueError as exc:
         return render_planner_page(
-            request, user, db, item_day.strftime("%Y-%m"), item_day.isoformat(),
+            request, user, db, item.scheduled_for.strftime("%Y-%m"), item.scheduled_for.isoformat(),
             edit_forms={item.id: {"title": title, "scheduled_for": scheduled_for, "end_date": end_date,
+                                  "recurrence_frequency": recurrence_frequency, "recurrence_interval": recurrence_interval,
+                                  "recurrence_until": recurrence_until,
                                   "start_time": start_time, "end_time": end_time, "description": description,
                                   "color": color, "is_done": is_done or "",
                                   "reminders": [{"offset_value": value, "offset_unit": unit} for value, unit in zip(reminder_offset_value, reminder_offset_unit)]}},
