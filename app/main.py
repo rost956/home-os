@@ -2669,7 +2669,7 @@ def health(db: Session = Depends(get_db)):
 @app.get("/register")
 def register_page(request: Request, user: User | None = Depends(get_current_user_optional)):
     if user:
-        return redirect("/recipes")
+        return redirect("/today")
     if not settings.registration_enabled:
         raise HTTPException(status_code=404, detail="Регистрация отключена")
     return render(request, "register.html", {"user": None})
@@ -2708,13 +2708,13 @@ def register(
     clear_auth_failures(attempt_key)
     request.session.clear()
     request.session["user_id"] = user.id
-    return redirect("/recipes")
+    return redirect("/today")
 
 
 @app.get("/login")
 def login_page(request: Request, user: User | None = Depends(get_current_user_optional)):
     if user:
-        return redirect("/recipes")
+        return redirect("/today")
     return render(request, "login.html", {"user": None})
 
 
@@ -2739,7 +2739,7 @@ def login(
     clear_auth_failures(attempt_key)
     request.session.clear()
     request.session["user_id"] = user.id
-    return redirect("/recipes")
+    return redirect("/today")
 
 
 @app.post("/logout")
@@ -7278,6 +7278,18 @@ def today_page(
 ):
     today = msk_today()
     menu_items = accessible_menu_items(db, user, today, today)
+    plans = db.scalars(
+        select(PlannerItem).where(
+            PlannerItem.owner_id == user.id,
+            PlannerItem.is_done.is_(False),
+            PlannerItem.scheduled_for <= today,
+            or_(
+                PlannerItem.recurrence_frequency.is_not(None),
+                func.coalesce(PlannerItem.end_date, PlannerItem.scheduled_for) >= today,
+            ),
+        )
+    ).all()
+    today_plans = upcoming_occurrences(plans, today, today, limit=5)
     day_start, day_end = msk_day_utc_bounds(today)
     today_expenses = db.scalars(
         select(ExpenseItem)
@@ -7326,6 +7338,7 @@ def today_page(
     )
     active_watch_count = int(db.scalar(select(func.count(WatchItem.id)).where(WatchItem.owner_id == user.id, WatchItem.status.in_(["watching", "planned"]))) or 0)
     return render(request, "today.html", {
+        "today_plans": today_plans,
         "user": user,
         "today": today,
         "menu_items": menu_items,

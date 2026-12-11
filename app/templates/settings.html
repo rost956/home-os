@@ -2,7 +2,7 @@
 {% block title %}Настройки{% endblock %}
 {% block content %}
 <div class="page-head compact-head">
-    <div><h1>Настройки</h1><div class="subline">Персональные настройки аккаунта</div></div>
+    <div><h1>Настройки</h1><div class="subline">@{{ user.username }}</div></div>
 </div>
 
 {% if can_manage_ai or home_ai_enabled %}
@@ -43,8 +43,9 @@
         <div class="subline">Если этого дня нет в месяце, используется последний день месяца.</div>
     </section>
 
-    <section class="card content-card palette-settings" data-palette-preview>
-        <div class="card-head"><div><h2>Цвета интерфейса</h2><div class="subline">Пустое значение использует палитру выбранной темы.</div></div></div>
+    <details class="card content-card palette-settings" data-palette-preview>
+        <summary>Цвета интерфейса</summary>
+        <div class="card-head"><div><div class="subline">Пустое значение использует палитру выбранной темы.</div></div></div>
         <div class="palette-preview" aria-label="Предпросмотр палитры">
             <h3>Пример карточки</h3>
             <p>Вторичный текст</p>
@@ -68,11 +69,11 @@
         {% endfor %}
         </div>
         <button class="btn secondary" type="submit" name="reset_palette" value="1">Сбросить цвета</button>
-    </section>
-
+    </details>
+    <details class="card content-card gradient-settings"><summary>Градиент акцента</summary><label class="check-row"><input type="checkbox" name="gradient_enabled" {% if ui_gradient.gradient_enabled %}checked{% endif %}> Использовать градиент для основных действий</label><div class="form-row two-cols"><label>Начало<input type="color" name="gradient_start_color" value="{{ ui_gradient.gradient_start_color or ui_palette.get('primary', palette_defaults.primary) }}"></label><label>Конец<input type="color" name="gradient_end_color" value="{{ ui_gradient.gradient_end_color or ui_palette.get('secondary', palette_defaults.secondary) }}"></label></div><label>Угол (0–360)<input type="number" name="gradient_angle" min="0" max="360" value="{{ ui_gradient.gradient_angle if ui_gradient.gradient_angle is number else 135 }}"></label></details>
     <button class="btn" type="submit">Сохранить настройки</button>
-    <section class="card content-card gradient-settings"><h2>Градиент акцента</h2><label class="check-row"><input type="checkbox" name="gradient_enabled" {% if ui_gradient.gradient_enabled %}checked{% endif %}> Использовать градиент для основных действий</label><div class="form-row two-cols"><label>Начало<input type="color" name="gradient_start_color" value="{{ ui_gradient.gradient_start_color or ui_palette.get('primary', palette_defaults.primary) }}"></label><label>Конец<input type="color" name="gradient_end_color" value="{{ ui_gradient.gradient_end_color or ui_palette.get('secondary', palette_defaults.secondary) }}"></label></div><label>Угол (0–360)<input type="number" name="gradient_angle" min="0" max="360" value="{{ ui_gradient.gradient_angle or 135 }}"></label></section>
 </form>
+{% include "_install_app.html" %}
 <script>
 (() => {
     const root = document.documentElement;

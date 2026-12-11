@@ -5,7 +5,7 @@
 <div class="assistant-page">
     <div class="page-head compact-head">
         <div><h1>Помощник</h1>
-            <div class="subline assistant-model">{% if model %}{{ model }} · на домашнем сервере{% else %}Модель не подключена{% endif %}</div>
+            <div class="subline assistant-model">{% if model %}{{ "Qwen 3.5 · 4B" if model|lower == "qwen3.5-4b-q4_k_m" else model }} · локально{% else %}Модель не подключена{% endif %}</div>
         </div>
         <a href="/ai/settings" class="btn secondary"><svg class="icon"><use href="#i-sliders"/></svg>Доступ</a>
     </div>

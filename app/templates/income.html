@@ -14,11 +14,11 @@
 <details class="card action-panel" open>
     <summary><svg class="icon"><use href="#i-plus"></use></svg> Добавить доход</summary>
     <form method="post" action="/income" class="income-form">
-        <input name="title" required placeholder="Зарплата, подработка, возврат">
-        <input name="amount" required inputmode="decimal" placeholder="Сумма">
-        <input name="income_date" type="date" value="{{ today.isoformat() }}">
-        <input name="source" placeholder="Источник">
-        <input name="note" placeholder="Заметка">
+        <input name="title" aria-label="Название дохода" required placeholder="Зарплата, подработка, возврат">
+        <input name="amount" aria-label="Сумма" required inputmode="decimal" placeholder="Сумма">
+        <input name="income_date" aria-label="Дата поступления" type="date" value="{{ today.isoformat() }}" required>
+        <input name="source" aria-label="Источник" placeholder="Источник">
+        <input name="note" aria-label="Заметка" placeholder="Заметка">
         <button class="btn" type="submit">Добавить</button>
     </form>
 </details>

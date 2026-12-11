@@ -319,7 +319,10 @@ def test_fuel_push_controls_complete_browser_click_flow(client, make_user, login
             page.on("pageerror", lambda error: page_errors.append(str(error)))
             page.evaluate(browser_mocks)
             page.set_content(response.text, wait_until="load")
-            page.add_style_tag(content=Path("app/static/style.css").read_text(encoding="utf-8"))
+            for link in page.locator('link[rel="stylesheet"][href^="/static/"]').all():
+                sheet = client.get(link.get_attribute("href"))
+                assert sheet.status_code == 200
+                page.add_style_tag(content=sheet.text)
             page.locator("#fuelPushEnable").click()
             page.wait_for_function("document.getElementById('fuelPushStatus').textContent.includes('подключено')")
             assert "подключено" in page.locator("#fuelPushStatus").text_content().lower()

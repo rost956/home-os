@@ -950,7 +950,8 @@ def test_fuel_page_renders_with_registered_moscow_datetime_filter(client, login,
     assert response.status_code == 200
     assert "Пока ничего не отслеживается" in response.text
     assert "Поездка" in response.text
-    assert '/static/style.css?v=82' in response.text
+    assert '/static/style.css?v=' in response.text
+    assert '/static/interface.css?v=' in response.text
     assert response.headers["cache-control"] == "no-store"
 
 
@@ -2573,7 +2574,10 @@ def test_mobile_timeline_stress_layout_and_single_popover(client, login, make_us
         try:
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.set_content(response.text, wait_until="load")
-            page.add_style_tag(content=Path("app/static/style.css").read_text(encoding="utf-8"))
+            for link in page.locator('link[rel="stylesheet"][href^="/static/"]').all():
+                sheet = client.get(link.get_attribute("href"))
+                assert sheet.status_code == 200
+                page.add_style_tag(content=sheet.text)
 
             assert page.locator(".fuel-timeline-row").count() == 3
             desktop_row = page.locator(".fuel-timeline-row").first
@@ -2631,7 +2635,10 @@ def test_mobile_timeline_stress_layout_and_single_popover(client, login, make_us
             assert not page.locator("[data-fuel-timeline-popover]").is_visible()
 
             page.set_content(settings_response.text, wait_until="load")
-            page.add_style_tag(content=Path("app/static/style.css").read_text(encoding="utf-8"))
+            for link in page.locator('link[rel="stylesheet"][href^="/static/"]').all():
+                sheet = client.get(link.get_attribute("href"))
+                assert sheet.status_code == 200
+                page.add_style_tag(content=sheet.text)
             assert page.locator(".fuel-notification-settings").is_visible()
             assert page.evaluate(
                 "() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) === innerWidth"
@@ -2820,11 +2827,9 @@ def test_fuel_dashboard_filters_map_privacy_and_mobile_layout(client, login, mak
                         },
                         body=response.text,
                     )
-                elif path == "http://homeos.test/static/style.css":
-                    route.fulfill(
-                        content_type="text/css",
-                        body=Path("app/static/style.css").read_text(encoding="utf-8"),
-                    )
+                elif path.startswith("http://homeos.test/static/"):
+                    asset = client.get(path.removeprefix("http://homeos.test"))
+                    route.fulfill(status=asset.status_code, content_type=asset.headers["content-type"], body=asset.content)
                 elif path == "http://homeos.test/api/fuel/trip-plan":
                     submitted = json.loads(route.request.post_data or "{}")
                     if submitted.get("end") == "Петрозаводск":
@@ -3046,7 +3051,10 @@ def test_recipes_mobile_actions_stay_inside_viewport(client, login, make_user, d
         try:
             page = browser.new_page(viewport={"width": 390, "height": 844})
             page.set_content(response.text, wait_until="load")
-            page.add_style_tag(content=Path("app/static/style.css").read_text(encoding="utf-8"))
+            for link in page.locator('link[rel="stylesheet"][href^="/static/"]').all():
+                sheet = client.get(link.get_attribute("href"))
+                assert sheet.status_code == 200
+                page.add_style_tag(content=sheet.text)
             assert page.evaluate(
                 "() => Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) === innerWidth"
             )

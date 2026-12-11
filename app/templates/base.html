@@ -5,21 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Home OS">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>{% block title %}Домашний сервис{% endblock %}</title>
+    <meta name="theme-color" content="#f6f7f9">
     <script>
     if (document.documentElement.dataset.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
         document.documentElement.dataset.theme = 'dark';
     }
+    if (document.documentElement.dataset.theme === 'dark') document.querySelector('meta[name="theme-color"]').content = '#10141e';
     </script>
-    <link rel="manifest" href="/manifest.json?v=56">
-    <meta name="theme-color" content="#111827">
+    <link rel="manifest" href="/manifest.json?v=57">
     <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
     <link rel="apple-touch-icon" href="/static/icon-192.png">
-<link rel="stylesheet" href="/static/style.css?v=82">
+    <link rel="preload" href="/static/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/static/style.css?v=83">
+    <link rel="stylesheet" href="/static/interface.css?v=1">
 {% block head %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}"{% if user %} data-account{% endif %}>
 <svg class="icon-sprite" aria-hidden="true" focusable="false">
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10.5 9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></symbol>
@@ -71,16 +75,25 @@
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="m14 4 6 6-3 1-4 4-1 5-3-3-4 4-2-2 4-4-3-3 5-1 4-4z"/></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
 </svg>
+{% set path = request.scope.get('path', '') %}
+<a class="skip-link" href="#main">К содержимому</a>
 <header class="topbar">
     <a class="brand" href="/today" aria-label="Домой">
-        <span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="#i-home"></use></svg></span>
-        <span class="brand-text">Дом</span>
+        <img src="/static/home.svg" width="36" height="36" alt="">
+        <span class="brand-text">Home OS</span>
     </a>
     {% if user %}
-    <div class="top-right">
+    <div class="app-navigation">
+        {% set tabs = [('/today','Сегодня','home'), ('/finance','Финансы','finance'), ('/recipes','Рецепты','recipes')] %}
+        {% set tabs = tabs + ([('/ai','Помощник','ai')] if home_ai_enabled else [('/shopping','Покупки','shopping')]) %}
+        {% for url, label, icon in tabs %}
+        <a class="nav-link" href="{{ url }}"{% if path == url or path.startswith(url + '/') or (url == '/finance' and path.startswith(('/expenses', '/income'))) %} aria-current="page"{% endif %}>
+            <svg class="icon" aria-hidden="true"><use href="#i-{{ icon }}"/></svg>{{ label }}
+        </a>
+        {% endfor %}
         <details class="nav-dropdown" id="navDropdown">
-            <summary class="icon-btn nav-toggle" title="Меню" aria-label="Меню">
-                <svg class="icon"><use href="#i-bars"></use></svg>
+            <summary class="nav-link nav-toggle" title="Все разделы" aria-label="Все разделы">
+                <svg class="icon"><use href="#i-more"></use></svg>Ещё
                 <span id="chatUnreadBadge" class="nav-badge hidden">0</span>
             </summary>
             <nav class="nav-menu" aria-label="Основная навигация">
@@ -122,7 +135,7 @@
                 <summary class="nav-group-title">Сервис</summary>
                 {% if home_ai_enabled %}
                 <a href="/ai"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-ai"></use></svg></span><b>Помощник</b></a>
-                <a href="/ai/settings"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-ai"></use></svg></span><b>Доступ к ИИ</b></a>
+                <a href="/ai/settings"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-sliders"></use></svg></span><b>Доступ к ИИ</b></a>
                 {% endif %}
                 <a href="/settings"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-edit"></use></svg></span><b>Настройки</b></a>
                 <a href="/files"><span class="nav-icon" aria-hidden="true"><svg class="icon"><use href="#i-paperclip"></use></svg></span><b>Файлы</b></a>
@@ -130,9 +143,14 @@
                 </details>
             </nav>
         </details>
+    </div>
+    <div class="top-right">
+        <a href="/search" class="icon-btn" title="Поиск" aria-label="Поиск"><svg class="icon"><use href="#i-search"/></svg></a>
         <button id="themeToggle" class="icon-btn" type="button" title="Тема" aria-label="Сменить тему"><svg class="icon"><use href="{{ '#i-sun' if user.theme == 'dark' else '#i-moon' }}"></use></svg></button>
         <button id="enableNotifications" class="icon-btn" type="button" title="Уведомления" aria-label="Уведомления" data-push-available="{{ '1' if push_available else '0' }}"><svg class="icon"><use href="#i-bell"></use></svg></button>
-        <span class="user-chip">@{{ user.username }}</span>
+        <a href="/settings" class="profile-link" aria-label="Профиль и настройки" title="@{{ user.username }}">
+            <span class="avatar">{{ user.username[0]|upper }}</span><span class="account-name">{{ user.username }}</span>
+        </a>
         <form class="logout" method="post" action="/logout">
             <input id="logoutPushEndpoint" type="hidden" name="push_endpoint" value="">
             <button type="submit" class="icon-btn" title="Выйти" aria-label="Выйти"><svg class="icon"><use href="#i-log-out"></use></svg></button>
@@ -141,8 +159,8 @@
     {% endif %}
 </header>
 
-<main class="container">
-    {% if error %}<div class="alert">{{ error }}</div>{% endif %}
+<main class="container" id="main">
+    {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
     {% if request.query_params.get('notice') %}<div class="alert success-alert">{{ request.query_params.get('notice') }}</div>{% endif %}
     {% block content %}{% endblock %}
 </main>
@@ -336,14 +354,19 @@
                 ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
                 : preference;
             document.documentElement.dataset.theme = theme;
+            document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#10141e' : '#f6f7f9';
             document.documentElement.dataset.themePreference = preference;
             themeToggle.innerHTML = theme === 'dark' ? '<svg class="icon"><use href="#i-sun"></use></svg>' : '<svg class="icon"><use href="#i-moon"></use></svg>';
             themeToggle.title = theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
             themeToggle.setAttribute('aria-label', themeToggle.title);
         }
         applyTheme(document.documentElement.dataset.themePreference || 'system');
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+            if (document.documentElement.dataset.themePreference === 'system') applyTheme('system');
+        });
         themeToggle.addEventListener('click', async () => {
             const current = document.documentElement.dataset.theme || 'light';
+            const preference = document.documentElement.dataset.themePreference;
             const next = current === 'dark' ? 'light' : 'dark';
             applyTheme(next);
             try {
@@ -354,9 +377,9 @@
                     headers: {'Content-Type': 'application/x-www-form-urlencoded'},
                     body
                 });
-                if (!response.ok) applyTheme(current);
+                if (!response.ok || response.redirected) applyTheme(preference);
             } catch (e) {
-                applyTheme(current);
+                applyTheme(preference);
             }
         });
     }
@@ -367,7 +390,18 @@
         if (!dropdown.contains(event.target)) dropdown.open = false;
     });
 
+    const navigation = document.getElementById('navDropdown');
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && navigation.open) {
+            navigation.open = false;
+            navigation.querySelector('summary').focus();
+        }
+    });
+    navigation.addEventListener('focusout', event => {
+        if (event.relatedTarget && !navigation.contains(event.relatedTarget)) navigation.open = false;
+    });
     document.querySelectorAll('.nav-menu a').forEach((link) => {
+        if (link.pathname === location.pathname) link.setAttribute('aria-current', 'page');
         link.addEventListener('click', () => {
             const dropdown = document.getElementById('navDropdown');
             if (dropdown) dropdown.open = false;

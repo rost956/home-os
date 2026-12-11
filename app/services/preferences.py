@@ -25,13 +25,13 @@ GRADIENT_KEYS = {"gradient_enabled", "gradient_start_color", "gradient_end_color
 
 DEFAULT_PALETTES = {
     "light": {
-        "primary": "#2563eb", "secondary": "#7c3aed", "bg": "#f6f7f9", "surface": "#ffffff",
-        "text": "#111827", "muted": "#6b7280", "border": "#e5e7eb", "success": "#16a34a",
+        "primary": "#2458d6", "secondary": "#7c3aed", "bg": "#f6f7f9", "surface": "#ffffff",
+        "text": "#172139", "muted": "#616d82", "border": "#e1e6ef", "success": "#087c5c",
         "warning": "#d97706", "danger": "#dc2626",
     },
     "dark": {
-        "primary": "#3b82f6", "secondary": "#a78bfa", "bg": "#0b1120", "surface": "#111827",
-        "text": "#e5e7eb", "muted": "#94a3b8", "border": "#263244", "success": "#4ade80",
+        "primary": "#90b0ff", "secondary": "#a78bfa", "bg": "#10141e", "surface": "#191f2d",
+        "text": "#edf1fc", "muted": "#abb6cb", "border": "#2b3549", "success": "#4ade80",
         "warning": "#fbbf24", "danger": "#f87171",
     },
 }

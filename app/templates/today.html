@@ -1,37 +1,48 @@
 {% extends "base.html" %}
 {% block title %}Сегодня{% endblock %}
 {% block content %}
-<div class="page-head compact-head">
-    <div><h1>Сегодня</h1><div class="subline">{{ today.strftime('%d.%m.%Y') }}</div></div>
-    <div class="actions dashboard-actions">
-        <a class="btn secondary" href="/recipes/new">Рецепт</a>
-        <a class="btn secondary" href="/shopping">Покупки</a>
-        <a class="btn secondary" href="/expenses">Траты</a>
+{% set months = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'] %}
+{% set weekdays = ['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'] %}
+{% macro heading(title, url, icon) %}
+    <h2><a class="overview-link" href="{{ url }}"><svg class="icon"><use href="#i-{{ icon }}"/></svg>{{ title }}<svg class="icon"><use href="#i-arrow-right"/></svg></a></h2>
+{% endmacro %}
+<section class="day-banner">
+    <time datetime="{{ today.isoformat() }}">{{ weekdays[today.weekday()] }}, {{ today.day }} {{ months[today.month-1] }}</time>
+    <h1>Сегодня</h1>
+    <div class="day-links">
+        <a href="/expenses" class="btn"><svg class="icon"><use href="#i-expenses"/></svg>Траты</a>
+        <a href="/income" class="btn secondary"><svg class="icon"><use href="#i-income"/></svg>Доходы</a>
+        <a href="/recipes/new" class="btn secondary"><svg class="icon"><use href="#i-plus"/></svg>Рецепт</a>
     </div>
-</div>
-
-<section class="dashboard-summary">
-    <a class="card dashboard-metric" href="/expenses">
-        <span>Траты сегодня</span>
-        <b>{{ today_expense_total|fmt_decimal }} ₽</b>
-    </a>
-    <a class="card dashboard-metric" href="/shopping">
-        <span>Купить</span>
-        <b>{{ active_shopping_count }}</b>
-    </a>
-    <a class="card dashboard-metric" href="/watch">
-        <span>Смотреть</span>
-        <b>{{ active_watch_count }}</b>
-    </a>
-    <a class="card dashboard-metric" href="/chats">
-        <span>Чаты</span>
-        <b>{{ unread_total }}</b>
-    </a>
 </section>
 
-<div class="grid two dashboard-grid">
-    <section class="card content-card">
-        <div class="card-head"><h2>Меню</h2><a class="chip" href="/menu">неделя</a></div>
+<section class="day-numbers card" aria-label="Сводка за сегодня">
+    {% for title, url, icon, count in [
+        ('Потрачено', '/expenses', 'finance', (today_expense_total|fmt_decimal) ~ ' ₽'),
+        ('Купить', '/shopping', 'shopping', active_shopping_count),
+        ('Смотреть', '/watch', 'watch', active_watch_count),
+        ('Непрочитанные', '/chats', 'chat', unread_total)
+    ] %}
+    <a href="{{ url }}"><span><svg class="icon"><use href="#i-{{ icon }}"/></svg></span>
+        <div><small>{{ title }}</small><b>{{ count }}</b></div>
+    </a>
+    {% endfor %}
+</section>
+
+<div class="day-sections">
+    <section class="card">
+        {{ heading('Планы', '/planner', 'planner') }}
+        <div class="list today-list">
+        {% for event in today_plans %}
+            <a href="/planner" class="list-row today-row">
+                <b class="item-title">{{ event.item.title }}</b>
+                <span class="subline">{{ event.item.start_time if event.start_date == today and event.item.start_time else 'Весь день' }}</span>
+            </a>
+        {% else %}<a class="day-empty" href="/planner">Планов пока нет <span>Запланировать</span></a>{% endfor %}
+        </div>
+    </section>
+    <section class="card">
+        {{ heading('Меню', '/menu', 'menu-plan') }}
         <div class="list today-list">
         {% for item in menu_items %}
             <div class="list-row today-row">
@@ -40,41 +51,41 @@
                     <span class="subline item-meta"><a href="/recipes/{{ item.recipe.id }}">{{ item.recipe.title }}</a></span>
                 </div>
             </div>
-        {% else %}<div class="empty small">На сегодня ничего не запланировано</div>{% endfor %}
+        {% else %}<a class="day-empty" href="/menu">Нет блюд на сегодня <span>Выбрать блюда</span></a>{% endfor %}
         </div>
     </section>
 
-    <section class="card content-card">
-        <div class="card-head"><h2>Траты сегодня</h2><span class="pill">{{ today_expense_total|fmt_decimal }} ₽</span></div>
+    <section class="card">
+        {{ heading('Последние траты', '/expenses', 'expenses') }}
         <div class="list today-list">
-        {% for item in today_expenses %}
+        {% for item in today_expenses[:5] %}
             <div class="list-row today-row">
                 <div class="item-text">
                     <b class="item-title">{{ item.title }}</b>
                     <span class="subline item-meta">{{ item.category.name }}</span>
                 </div>
-                <strong class="row-sum">{{ item.amount }} ₽</strong>
+                <strong class="row-sum">{{ item.amount|fmt_decimal }} ₽</strong>
             </div>
-        {% else %}<div class="empty small">Трат пока нет</div>{% endfor %}
+        {% else %}<a class="day-empty" href="/expenses">Трат пока нет <span>К расходам</span></a>{% endfor %}
         </div>
     </section>
 
-    <section class="card content-card">
-        <div class="card-head"><h2>Купить</h2><a class="chip" href="/shopping">все</a></div>
+    <section class="card">
+        {{ heading('Покупки', '/shopping', 'shopping') }}
         <div class="list today-list">
-        {% for item in shopping_items %}
+        {% for item in shopping_items[:5] %}
             <div class="list-row today-row">
                 <div class="item-text">
                     <b class="item-title">{{ item.title }}</b>
                     <span class="subline item-meta">{% if item.amount %}{{ item.amount }} · {% endif %}{{ item.department }}</span>
                 </div>
             </div>
-        {% else %}<div class="empty small">Покупок нет</div>{% endfor %}
+        {% else %}<a class="day-empty" href="/shopping">Покупок нет <span>Открыть списки</span></a>{% endfor %}
         </div>
     </section>
 
-    <section class="card content-card">
-        <div class="card-head"><h2>Хотелки</h2><a class="chip" href="/wishlist">все</a></div>
+    <section class="card">
+        {{ heading('Желания', '/wishlist', 'wishlist') }}
         <div class="list today-list">
         {% for item in wishlist_items %}
             <div class="list-row today-row">
@@ -84,12 +95,12 @@
                 </div>
                 {% if item.price %}<strong class="row-sum">{{ item.price }} ₽</strong>{% endif %}
             </div>
-        {% else %}<div class="empty small">Активных хотелок нет</div>{% endfor %}
+        {% else %}<a class="day-empty" href="/wishlist">Список пуст <span>Добавить желание</span></a>{% endfor %}
         </div>
     </section>
 
-    <section class="card content-card">
-        <div class="card-head"><h2>Продолжить смотреть</h2><a class="chip" href="/watch">все</a></div>
+    <section class="card">
+        {{ heading('Смотреть', '/watch', 'watch') }}
         <div class="list today-list">
         {% for item in watch_items %}
             <div class="list-row today-row">
@@ -99,7 +110,7 @@
                 </div>
                 {% set safe_watch_url = item.watch_url|http_url %}{% if safe_watch_url %}<a class="icon-btn" href="{{ safe_watch_url }}" target="_blank" rel="noopener noreferrer" title="Смотреть"><svg class="icon"><use href="#i-external"></use></svg></a>{% endif %}
             </div>
-        {% else %}<div class="empty small">Ничего не запланировано</div>{% endfor %}
+        {% else %}<a class="day-empty" href="/watch">Очередь пуста <span>Что посмотреть</span></a>{% endfor %}
         </div>
     </section>
 </div>

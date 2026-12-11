@@ -1,17 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Вход{% endblock %}
+{% block body_class %}auth-page{% endblock %}
 {% block content %}
 <section class="auth-card">
-    <h1>Вход</h1>
+    <div class="auth-art" aria-hidden="true"></div>
+    <div class="auth-content">
+    <div class="auth-brand"><img src="/static/home.svg" width="32" height="32" alt="">Home OS</div>
+    <h1>С возвращением</h1>
     <form method="post" action="/login" class="form">
-        <label>Ник
-            <input name="username" required autocomplete="username" placeholder="nickname" maxlength="50">
+        <label>Логин
+            <input name="username" required autocomplete="username" placeholder="Имя пользователя" maxlength="50">
         </label>
         <label>Пароль
-            <input name="password" type="password" required autocomplete="current-password" maxlength="256">
+            <input name="password" type="password" placeholder="Пароль" required autocomplete="current-password" maxlength="256">
         </label>
         <button class="btn" type="submit">Войти</button>
     </form>
     {% if registration_enabled %}<p class="muted">Нет аккаунта? <a href="/register">Зарегистрироваться</a></p>{% endif %}
+    </div>
 </section>
 {% endblock %}
