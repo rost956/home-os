@@ -1282,7 +1282,7 @@ def parse_money(value: str | None) -> Decimal | None:
         raise HTTPException(status_code=400, detail="Некорректная сумма")
     try:
         number = Decimal(normalized)
-        if not number.is_finite() or abs(number) > Decimal("99999999.99"):
+        if not number.is_finite() or number.copy_abs() > Decimal("99999999.99"):
             raise InvalidOperation
         return number.quantize(Decimal("0.01"))
     except InvalidOperation:
@@ -1350,6 +1350,8 @@ def parse_optional_decimal(
     value: str | None,
     field_name: str,
     minimum: Decimal | None = None,
+    *,
+    scale: int = 2,
 ) -> Decimal | None:
     if value is None or value.strip() == "":
         return None
@@ -1358,13 +1360,14 @@ def parse_optional_decimal(
         raise HTTPException(status_code=400, detail=f"Поле «{field_name}» должно быть числом")
     try:
         number = Decimal(normalized)
-        if not number.is_finite():
+        # Both servings and liters use NUMERIC(10, scale).
+        if not number.is_finite() or number.copy_abs() > Decimal("9999999999").scaleb(-scale):
             raise InvalidOperation
     except InvalidOperation:
         raise HTTPException(status_code=400, detail=f"Поле «{field_name}» должно быть числом")
     if minimum is not None and number < minimum:
         raise HTTPException(status_code=400, detail=f"Поле «{field_name}» должно быть не меньше {format_decimal(minimum)}")
-    return number.quantize(Decimal("0.01"))
+    return number.quantize(Decimal(1).scaleb(-scale))
 
 
 def format_decimal(value: Any) -> str:
@@ -4557,21 +4560,36 @@ def active_vehicle_trip(db: Session, vehicle_id: int, owner_id: int) -> VehicleT
 
 def validate_fuel(occurred_on: str, odometer: str, liters: str, total_cost: str, station: str, notes: str) -> dict[str, Any]:
     try:
-        result = {"occurred_on": date.fromisoformat(occurred_on), "odometer": parse_optional_int(odometer, "Пробег", 0, 10_000_000), "liters": parse_optional_decimal(liters, "Литры", Decimal("0.001")), "total_cost": require_positive_money(total_cost, "Стоимость")}
+        result = {
+            "occurred_on": date.fromisoformat(occurred_on),
+            "odometer": parse_optional_int(odometer, "Пробег", 0, 10_000_000),
+            "liters": parse_optional_decimal(liters, "Литры", Decimal("0.001"), scale=3),
+            "total_cost": require_positive_money(total_cost, "Стоимость"),
+        }
     except (ValueError, HTTPException) as exc: raise ValueError(str(getattr(exc, "detail", "Некорректные данные"))) from exc
     if result["odometer"] is None or result["liters"] is None: raise ValueError("Укажите дату, пробег и количество литров.")
     if len(station.strip()) > 180 or len(notes.strip()) > 4000: raise ValueError("Одно из полей слишком длинное.")
-    result.update({"price_per_liter": (result["total_cost"] / result["liters"]).quantize(Decimal("0.001")), "fuel_station": station.strip() or None, "notes": notes.strip() or None})
+    price = (result["total_cost"] / result["liters"]).quantize(Decimal("0.001"))
+    if price > Decimal("999999999.999"):
+        raise ValueError("Проверьте объём и стоимость заправки.")
+    result.update({"price_per_liter": price, "fuel_station": station.strip() or None, "notes": notes.strip() or None})
     return result
 
 
 @app.get("/vehicles/{vehicle_id}/fuel")
 def vehicle_fuel_page(request: Request, vehicle_id: int, date_from: str = "", date_to: str = "", sort: str = "date_desc", page: int = 1, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    vehicle = require_owned_vehicle(db, vehicle_id, user); entries = db.scalars(select(VehicleFuelEntry).where(VehicleFuelEntry.vehicle_id == vehicle.id).order_by(desc(VehicleFuelEntry.occurred_on), desc(VehicleFuelEntry.id))).all()
-    if date_from: entries = [entry for entry in entries if entry.occurred_on >= date.fromisoformat(date_from)]
-    if date_to: entries = [entry for entry in entries if entry.occurred_on <= date.fromisoformat(date_to)]
+    vehicle = require_owned_vehicle(db, vehicle_id, user)
+    start, end = parse_date(date_from), parse_date(date_to)
+    if start and end and start > end:
+        start, end = end, start
+        date_from, date_to = date_to, date_from
+
+    def in_range(entry: VehicleFuelEntry) -> bool:
+        return (not start or entry.occurred_on >= start) and (not end or entry.occurred_on <= end)
+
     all_entries = db.scalars(select(VehicleFuelEntry).where(VehicleFuelEntry.vehicle_id == vehicle.id)).all()
-    segments = [segment for segment in fuel_segments(all_entries) if (not date_from or segment.end.occurred_on >= date.fromisoformat(date_from)) and (not date_to or segment.end.occurred_on <= date.fromisoformat(date_to))]
+    entries = [entry for entry in all_entries if in_range(entry)]
+    segments = [segment for segment in fuel_segments(all_entries) if in_range(segment.end)]
     sort_fields = {"date_desc": ("occurred_on", True), "date_asc": ("occurred_on", False), "odometer_desc": ("odometer", True), "odometer_asc": ("odometer", False), "liters_desc": ("liters", True), "liters_asc": ("liters", False), "cost_desc": ("total_cost", True), "cost_asc": ("total_cost", False)}
     sort = sort if sort in sort_fields else "date_desc"; field, reverse = sort_fields[sort]; entries.sort(key=lambda entry: (getattr(entry, field), entry.id), reverse=reverse)
     total, page_size = len(entries), 25; page_count = max(1, (total + page_size - 1) // page_size); page = max(1, min(page, page_count)); display_entries = entries[(page - 1) * page_size:page * page_size]
