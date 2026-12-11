@@ -3,6 +3,8 @@ from pathlib import Path
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, JSONResponse
 
+from app.services.preferences import DEFAULT_PALETTES
+
 router = APIRouter()
 WORKER = Path(__file__).resolve().parents[1] / "static" / "service-worker.js"
 
@@ -20,8 +22,8 @@ def manifest() -> JSONResponse:
             "scope": "/",
             "display": "standalone",
             "orientation": "any",
-            "background_color": "#f6f7f9",
-            "theme_color": "#f6f7f9",
+            "background_color": DEFAULT_PALETTES["light"]["bg"],
+            "theme_color": DEFAULT_PALETTES["light"]["surface"],
             "icons": [
                 {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
                 {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},

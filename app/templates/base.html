@@ -8,19 +8,19 @@
     <meta name="apple-mobile-web-app-title" content="Home OS">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <title>{% block title %}Домашний сервис{% endblock %}</title>
-    <meta name="theme-color" content="#f6f7f9">
+    <meta name="theme-color" content="{{ '#ffffff' if user else '#f6f7f9' }}">
     <script>
     if (document.documentElement.dataset.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
         document.documentElement.dataset.theme = 'dark';
     }
-    if (document.documentElement.dataset.theme === 'dark') document.querySelector('meta[name="theme-color"]').content = '#10141e';
+    if (document.documentElement.dataset.theme === 'dark') document.querySelector('meta[name="theme-color"]').content = '{{ "#191f2d" if user else "#10141e" }}';
     </script>
-    <link rel="manifest" href="/manifest.json?v=57">
+    <link rel="manifest" href="/manifest.json?v=58">
     <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
     <link rel="apple-touch-icon" href="/static/icon-192.png">
     <link rel="preload" href="/static/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/static/style.css?v=83">
-    <link rel="stylesheet" href="/static/interface.css?v=1">
+    <link rel="stylesheet" href="/static/interface.css?v=2">
 {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}"{% if user %} data-account{% endif %}>
@@ -349,18 +349,26 @@
     }
 
     if (themeToggle) {
+        function syncThemeColor() {
+            const color = getComputedStyle(document.documentElement).getPropertyValue('--edge-color').trim();
+            if (color) document.querySelector('meta[name="theme-color"]').content = color;
+        }
         function applyTheme(preference) {
             const theme = preference === 'system'
                 ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
                 : preference;
             document.documentElement.dataset.theme = theme;
-            document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#10141e' : '#f6f7f9';
+            syncThemeColor();
             document.documentElement.dataset.themePreference = preference;
             themeToggle.innerHTML = theme === 'dark' ? '<svg class="icon"><use href="#i-sun"></use></svg>' : '<svg class="icon"><use href="#i-moon"></use></svg>';
             themeToggle.title = theme === 'dark' ? 'Светлая тема' : 'Тёмная тема';
             themeToggle.setAttribute('aria-label', themeToggle.title);
         }
         applyTheme(document.documentElement.dataset.themePreference || 'system');
+        window.matchMedia('(max-width: 900px)').addEventListener('change', syncThemeColor);
+        if (document.querySelector('[data-palette-preview]')) {
+            new MutationObserver(syncThemeColor).observe(document.documentElement, {attributes: true, attributeFilter: ['style']});
+        }
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
             if (document.documentElement.dataset.themePreference === 'system') applyTheme('system');
         });

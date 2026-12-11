@@ -14,6 +14,9 @@
     --shadow: 0 2px 4px rgb(26 43 71 / 2%);
     --gutter: clamp(16px, 3vw, 38px);
     --nav-height: 70px;
+    --edge-color: var(--bg);
+    color-scheme: light;
+    background-color: var(--edge-color);
     --primary: #2458d6;
     --text: #172139;
     --muted: #616d82;
@@ -113,17 +116,26 @@ html[data-theme="dark"] .action-panel[open], .action-panel[open] { border-color:
     .nav-link { padding-inline: 10px; }
 }
 @media (max-width: 900px) {
-    :root { --nav-height: 60px; --dock: calc(66px + env(safe-area-inset-bottom)); }
-    html { scroll-padding-bottom: calc(var(--dock) + 18px); }
+    :root {
+        --nav-height: 60px;
+        --safe-bottom: env(safe-area-inset-bottom, 0px);
+        --dock-height: 66px;
+        --dock: calc(var(--dock-height) + var(--safe-bottom));
+    }
+    html:has(> body[data-account]) { --edge-color: var(--surface); }
+    html:has(> body[data-account]:not(.chat-screen)) { scroll-padding-bottom: calc(var(--dock) + 18px); }
     body[data-account]:not(.chat-screen) > .container { padding-bottom: calc(var(--dock) + 25px); }
     .container { padding-top: 20px; }
     .app-navigation {
-        position: fixed; z-index: 32; bottom: 0; left: 0; right: 0; display: grid;
+        /* Keep controls above the gesture area while the panel extends behind it. */
+        --extension: max(var(--safe-bottom), env(safe-area-max-inset-bottom, 0px));
+        position: fixed; z-index: 32; left: 0; right: 0; display: grid;
+        bottom: calc(var(--safe-bottom) - var(--extension));
         grid-template-columns: repeat(5, minmax(0,1fr)); background: var(--surface);
-        border-top: 1px solid var(--line); gap: 0; padding: 4px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-        height: var(--dock);
+        border-top: 1px solid var(--line); gap: 0;
+        padding: 4px env(safe-area-inset-right) var(--extension) env(safe-area-inset-left);
+        height: calc(var(--dock-height) + var(--extension));
     }
-    body:has(textarea:focus, input:not([type=checkbox],[type=radio]):focus) .app-navigation { display: none; }
     .nav-link { flex-direction: column; min-height: 56px; padding: 0; font-size: 11px; gap: 4px; letter-spacing: -.02em; }
     .nav-link:not([href="/ai"], summary) .icon, .nav-link .icon { display: block; order: 0; width: 22px; height: 22px; }
     .nav-link[aria-current], .nav-dropdown[open] .nav-toggle { background: transparent; color: var(--primary); }
@@ -142,6 +154,18 @@ html[data-theme="dark"] .action-panel[open], .action-panel[open] { border-color:
     .fuel-dashboard-controls { top: calc(var(--nav-height) + env(safe-area-inset-top) + 5px); }
     .toast { bottom: calc(var(--dock) + 12px); }
     body.chat-screen .app-navigation { display: none; }
+    /* Chat uses its composer in place of the dock. Reserve the inset only once. */
+    body.chat-screen .container { padding-inline: 0; padding-bottom: 0; }
+    body.chat-screen :is(.chat-top, .chat-feed) {
+        margin-left: max(6px, env(safe-area-inset-left));
+        margin-right: max(6px, env(safe-area-inset-right));
+    }
+    body.chat-screen .chat-composer {
+        border-width: 1px 0 0;
+        border-radius: 0;
+        background: var(--surface);
+        padding: 8px max(12px, env(safe-area-inset-right)) calc(8px + var(--safe-bottom)) max(12px, env(safe-area-inset-left));
+    }
 }
 body.chat-screen { --nav-height: var(--topbar-height); }
 @media (max-width: 720px) {
