@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -12,7 +12,8 @@ from app.models import User
 from app.timezone import today_msk
 
 from .client import AIClient
-from .russian_dates import MONTH_PATTERNS
+from .errors import AIResponseValidationError
+from .russian_dates import MONTH_PATTERNS, parse_russian_day_expression
 from .schemas import AICompletionRequest
 from .tools.finance import (
     FinanceToolCall,
@@ -53,18 +54,28 @@ class FinanceRouteAnalysis:
     needs_semantic_resolution: bool
 
 
-def _period_arguments(question: str, today: date, *, comparison: bool = False) -> dict[str, object]:
-    normalized = question.casefold().replace("ё", "е")
+def _extract_period(normalized: str, today: date, *, comparison: bool) -> tuple[dict[str, object], str]:
+    """Keep the day of the month out of the requested purchase count."""
+    for offset, word in enumerate(("сегодня", "вчера", "позавчера")):
+        if re.search(rf"\b{word}\b", normalized):
+            return {"period": "day", "day": (today - timedelta(days=offset)).isoformat()}, normalized
+    try:
+        explicit_day = parse_russian_day_expression(normalized, today=today)
+    except ValueError as exc:
+        raise AIResponseValidationError("Invalid date in finance question") from exc
+    if explicit_day:
+        start, end = explicit_day.span
+        return {"period": "day", "day": explicit_day.value.isoformat()}, normalized[:start] + normalized[end:]
     for month, pattern in MONTH_PATTERNS:
         if re.search(pattern, normalized):
             year_match = re.search(r"\b(20\d{2})\b", normalized)
             year = int(year_match.group(1)) if year_match else today.year
             if year_match is None and month > today.month:
                 year -= 1
-            return {"period": "month", "year": year, "month": month}
+            return {"period": "month", "year": year, "month": month}, normalized
     if not comparison and re.search(r"\bпрошл\w*\s+месяц\w*\b", normalized):
-        return {"period": "previous"}
-    return {"period": "current"}
+        return {"period": "previous"}, normalized
+    return {"period": "current"}, normalized
 
 
 def analyze_finance_route(question: str, *, today: date | None = None) -> FinanceRouteAnalysis:
@@ -90,7 +101,7 @@ def analyze_finance_route(question: str, *, today: date | None = None) -> Financ
         normalized,
     ):
         add(FinanceToolName.CATEGORY_BREAKDOWN, 4)
-    if re.search(r"\bпотрат\w*\b|\bрасход\w*\b|\bдоход\w*\b|\bбаланс\w*\b|\bфинанс\w*\b|\bв плюсе\b", normalized):
+    if re.search(r"\bпотра[тч]\w*\b|\bрасход\w*\b|\bдоход\w*\b|\bбаланс\w*\b|\bфинанс\w*\b|\bв плюсе\b", normalized):
         add(FinanceToolName.SUMMARY, 1)
     if re.search(r"\b(?:сейчас|происход\w*)\b", normalized) and re.search(r"\bфинанс\w*\b|\bденьг\w*\b", normalized):
         add(FinanceToolName.SUMMARY, 2)
@@ -99,9 +110,11 @@ def analyze_finance_route(question: str, *, today: date | None = None) -> Financ
 
     ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
     matched = tuple(tool for tool, _score in ordered)
-    fixed_period = _period_arguments(question, current_day)
     conclusive = bool(ordered) and (ordered[0][1] >= 3) and (
         len(ordered) == 1 or ordered[0][1] > ordered[1][1]
+    )
+    fixed_period, limit_text = _extract_period(
+        normalized, current_day, comparison=conclusive and ordered[0][0] == FinanceToolName.COMPARE_PERIODS
     )
     call: FinanceToolCall | None = None
     if conclusive:
@@ -113,13 +126,13 @@ def analyze_finance_route(question: str, *, today: date | None = None) -> Financ
             FinanceToolName.CATEGORY_BREAKDOWN,
             FinanceToolName.LARGEST_EXPENSES,
         }:
-            arguments.update(_period_arguments(question, current_day, comparison=tool == FinanceToolName.COMPARE_PERIODS))
+            arguments.update(fixed_period)
         if tool == FinanceToolName.CATEGORY_BREAKDOWN:
             arguments["limit"] = 10
         elif tool == FinanceToolName.LARGEST_EXPENSES:
-            limit_match = re.search(r"\b([1-5])\b", normalized)
+            limit_match = re.search(r"\b([1-5])\b", limit_text)
             word_limits = {"одну": 1, "один": 1, "две": 2, "два": 2, "три": 3, "четыре": 4, "пять": 5}
-            word_match = re.search(r"\b(" + "|".join(word_limits) + r")\b", normalized)
+            word_match = re.search(r"\b(" + "|".join(word_limits) + r")\b", limit_text)
             arguments["limit"] = (
                 int(limit_match.group(1))
                 if limit_match
@@ -152,7 +165,8 @@ def _selection_request(question: str, analysis: FinanceRouteAnalysis) -> AICompl
                     "Ты маршрутизатор только финансового домена Home OS. Выбери ровно один разрешенный read-only "
                     "инструмент. Не предлагай SQL, user_id, запись, удаление или изменение данных. Ответ строго JSON: "
                     '{"tool":"<name>","arguments":{}}. Для summary/compare/category/largest arguments могут содержать '
-                    'period=current|previous|month; для month обязательны year и month; для category допустим limit 1..10, '
+                    'period=current|previous|month|day. Для month обязательны year и month, для day — day в формате '
+                    'YYYY-MM-DD. Для category допустим limit 1..10, '
                     'для largest — limit 1..5. Summary означает totals/balance одного периода; compare — изменение или '
                     'объяснение роста/снижения между периодами; category — распределение по категориям/направлениям; '
                     'largest — отдельные крупнейшие покупки; budget — состояние лимитов; forecast — прогноз. '
@@ -191,7 +205,8 @@ def _merge_finance_period(call: FinanceToolCall, analysis: FinanceRouteAnalysis)
     fixed = analysis.fixed_period_arguments
     if fixed.get("period") == "current":
         return call
-    return call.model_copy(update={"arguments": {**call.arguments, **fixed}})
+    extra = {key: value for key, value in call.arguments.items() if key not in {"period", "day", "month", "year"}}
+    return call.model_copy(update={"arguments": {**extra, **fixed}})
 
 
 def _explanation_request(question: str, result: FinanceToolResult) -> AICompletionRequest:

@@ -40,12 +40,15 @@ class FinanceToolCall(BaseModel):
 class FinancePeriodArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    period: Literal["current", "previous", "month"] = "current"
+    period: Literal["current", "previous", "month", "day"] = "current"
+    day: date | None = Field(default=None, ge=date(2000, 1, 1), le=date(2100, 12, 31))
     year: int | None = Field(default=None, ge=2000, le=2100)
     month: int | None = Field(default=None, ge=1, le=12)
 
     @model_validator(mode="after")
     def validate_named_month(self) -> FinancePeriodArguments:
+        if (self.period == "day") != (self.day is not None):
+            raise ValueError("day is required only for period=day")
         if self.period == "month" and (self.year is None or self.month is None):
             raise ValueError("year and month are required for a named month")
         if self.period != "month" and (self.year is not None or self.month is not None):
@@ -257,6 +260,11 @@ def _snapshot_for_period(
     *,
     today: date,
 ) -> FinanceSnapshot:
+    if arguments.period == "day":
+        assert arguments.day is not None
+        if arguments.day > today:
+            raise AIResponseValidationError("A future finance period is not available")
+        return build_finance_snapshot(db, user, today=arguments.day, daily=True)
     start_day = expense_period_start_day(user)
     current_start, _current_end = expense_period_bounds(today, start_day)
     if arguments.period == "current":
@@ -277,7 +285,13 @@ def _period(snapshot: FinanceSnapshot) -> FinancePeriod:
     return FinancePeriod(start=snapshot.period_start, end=snapshot.period_end, actual_end=snapshot.actual_end)
 
 
-def _category_change_rows(snapshot: FinanceSnapshot, limit: int) -> list[CategoryChangeData]:
+def _category_change_rows(snapshot: FinanceSnapshot, limit: int, *, by_change: bool = False) -> list[CategoryChangeData]:
+    # Spending and change are different rankings. A large reduction can matter most.
+    rows = sorted(
+        snapshot.categories,
+        key=lambda item: abs(item.difference) if by_change else item.current,
+        reverse=True,
+    )
     return [
         CategoryChangeData(
             category=item.name,
@@ -285,7 +299,8 @@ def _category_change_rows(snapshot: FinanceSnapshot, limit: int) -> list[Categor
             previous=item.previous,
             difference=item.difference,
         )
-        for item in snapshot.categories[:limit]
+        for item in rows[:limit]
+        if (item.difference if by_change else item.current)
     ]
 
 
@@ -374,7 +389,7 @@ def execute_finance_tool(
                 difference=difference,
                 percent_change=snapshot.comparison.percent_change,
                 direction=direction,
-                strongest_category_changes=_category_change_rows(snapshot, 5),
+                strongest_category_changes=_category_change_rows(snapshot, 5, by_change=True),
             ),
         )
     if call.tool == FinanceToolName.CATEGORY_BREAKDOWN:

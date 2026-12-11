@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -14,7 +14,7 @@ from app.ai.permissions import get_or_create_ai_user_settings
 from app.ai.schemas import AICompletionResponse
 from app.ai.tools.finance import FinanceToolName
 from app.main import app
-from app.models import AIAction, ExpenseCategory, ExpenseItem, ExpenseLimit, ExpenseList
+from app.models import AIAction, ExpenseCategory, ExpenseItem, ExpenseLimit, ExpenseList, ExpenseListShare, IncomeItem
 from app.timezone import msk_date_to_utc_naive
 
 TODAY = date(2026, 9, 6)
@@ -83,6 +83,82 @@ def test_deterministic_finance_tool_selection(question, expected_tool):
     assert call.tool == expected_tool
     if "августе" in question:
         assert call.arguments == {"period": "month", "year": 2026, "month": 8}
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Сколько потрачено сегодня?", "2027-01-01"),
+        ("Сколько я потратил вчера?", "2026-12-31"),
+        ("Покажи крупные покупки позавчера", "2026-12-30"),
+        ("На что ушли деньги 31 декабря?", "2026-12-31"),
+        ("Сравни вчера и сегодня", "2027-01-01"),
+    ],
+)
+def test_day_requests_do_not_fall_back_to_a_financial_month(question, expected):
+    call = select_deterministic_finance_tool(question, today=date(2027, 1, 1))
+
+    assert call.arguments["period"] == "day"
+    assert call.arguments["day"] == expected
+
+
+def test_day_number_is_not_treated_as_expense_count():
+    call = select_deterministic_finance_tool("Покажи за 2 сентября три крупные покупки", today=TODAY)
+
+    assert call.arguments == {"period": "day", "day": "2026-09-02", "limit": 3}
+
+
+def test_daily_tools_respect_moscow_midnight_and_access(client, db, make_user, login, monkeypatch):
+    user = make_user("daily-user")
+    other = make_user("daily-other")
+    user.expense_period_start_day = 10
+    _, food, _ = add_expense_list(db, user)
+    shared, shared_food, _ = add_expense_list(db, other, title="Общий")
+    _, private_food, _ = add_expense_list(db, other, title="Личный")
+    db.add(ExpenseListShare(expense_list_id=shared.id, user_id=user.id, can_edit=False))
+    add_expense(db, food, "Раньше", "800", TODAY).created_at = datetime(2026, 9, 4, 20, 59)
+    add_expense(db, food, "Моя", "300", TODAY).created_at = datetime(2026, 9, 4, 21)
+    add_expense(db, shared_food, "Общая", "120", TODAY).created_at = datetime(2026, 9, 5, 20, 59)
+    add_expense(db, private_food, "Секрет", "760", TODAY).created_at = datetime(2026, 9, 5, 20)
+    add_expense(db, food, "Исключена", "500", date(2026, 9, 5)).include_in_analytics = False
+    add_expense(db, food, "Позже", "999", TODAY).created_at = datetime(2026, 9, 5, 21)
+    for owner in (user, other):
+        db.add(IncomeItem(owner_id=owner.id, title="Доход", amount=Decimal("650"), received_at=datetime(2026, 9, 4, 21)))
+    enable_finance(db, user)
+    monkeypatch.setattr("app.ai.finance.today_msk", lambda: TODAY)
+    login(user.username)
+    fake = FakeAIClient(responses=[answer(), answer(), answer()])
+
+    summary = ask_with_fake(client, fake, "Сколько я потратил вчера?").json()["result"]["data"]
+    largest = ask_with_fake(client, fake, "Самые крупные покупки вчера").json()["result"]["data"]
+    comparison = ask_with_fake(client, fake, "Сравни вчера и позавчера").json()["result"]["data"]
+
+    assert set(summary["period"].values()) == {"2026-09-05"}
+    assert summary["expenses"] == "420.00"
+    assert summary["income"] == "650.00"
+    assert summary["balance"] == "230.00"
+    assert [row["title"] for row in largest["expenses"]] == ["Моя", "Общая"]
+    assert comparison["current_expenses"] == "420.00"
+    assert comparison["previous_expenses"] == "800.00"
+    assert all("Секрет" not in request.messages[-1].content for request in fake.requests)
+
+
+def test_category_ranking_keeps_high_spending_and_large_reductions(client, db, make_user, login, monkeypatch):
+    user = make_user("category-rank")
+    _, food, transport = add_expense_list(db, user)
+    add_expense(db, food, "Продукты", "1400", date(2026, 8, 1))
+    add_expense(db, food, "Продукты", "900", date(2026, 9, 1))
+    add_expense(db, transport, "Такси", "30", date(2026, 9, 1))
+    enable_finance(db, user)
+    monkeypatch.setattr("app.ai.finance.today_msk", lambda: TODAY)
+    login(user.username)
+    fake = FakeAIClient(responses=[answer(), answer()])
+
+    breakdown = ask_with_fake(client, fake, "На что ушло больше всего?").json()["result"]["data"]
+    comparison = ask_with_fake(client, fake, "Почему траты снизились?").json()["result"]["data"]
+
+    assert breakdown["categories"][0]["category"] == "Еда"
+    assert comparison["strongest_category_changes"][0]["difference"] == "-500.00"
 
 
 def test_category_breakdown_wins_over_generic_expense_wording_and_preserves_period():

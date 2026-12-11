@@ -445,12 +445,17 @@ def build_finance_snapshot(
     today: date | None = None,
     expense_list_ids: set[int] | None = None,
     largest_limit: int = 7,
+    daily: bool = False,
 ) -> FinanceSnapshot:
     current_day = today or today_msk()
-    start_day = expense_period_start_day(user)
-    period_start, period_end = financial_period_bounds(current_day, start_day)
+    if daily:
+        period_start = period_end = current_day
+        previous_start = previous_end = current_day - timedelta(days=1)
+    else:
+        start_day = expense_period_start_day(user)
+        period_start, period_end = financial_period_bounds(current_day, start_day)
+        previous_start, previous_end = previous_expense_period_bounds(period_start, start_day)
     actual_end = min(current_day, period_end)
-    previous_start, previous_end = previous_expense_period_bounds(period_start, start_day)
     elapsed_days = max(1, (actual_end - period_start).days + 1)
     comparable_end = min(previous_end, previous_start + timedelta(days=elapsed_days - 1))
     lists = accessible_expense_lists(db, user)
